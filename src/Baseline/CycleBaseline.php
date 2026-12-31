@@ -14,24 +14,32 @@ final readonly class CycleBaseline
     /**
      * @param list<string> $excludePatterns
      * @param list<list<string>> $cycles
+     * @param list<string> $compositionRoots
      */
     private function __construct(
         public int $namespaceDepth,
         public bool $docblockEnabled,
         public array $excludePatterns,
         public array $cycles,
+        public bool $ignoreWiring,
+        public array $compositionRoots,
     ) {
     }
 
     /**
+     * $compositionRoots が循環の結果に影響するのは $ignoreWiring が真のときだけなので、偽なら保存も比較もしない。
+     *
      * @param list<string> $excludePatterns
      * @param list<list<string>> $cycles
+     * @param list<string> $compositionRoots
      */
     public static function create(
         int $namespaceDepth,
         bool $docblockEnabled,
         array $excludePatterns,
         array $cycles,
+        bool $ignoreWiring = false,
+        array $compositionRoots = [],
     ): self {
         sort($excludePatterns);
 
@@ -40,6 +48,8 @@ final readonly class CycleBaseline
             $docblockEnabled,
             array_values(array_unique($excludePatterns)),
             self::normalizeCycles($cycles),
+            $ignoreWiring,
+            $ignoreWiring ? array_values(self::normalizeCompositionRoots($compositionRoots)) : [],
         );
     }
 
@@ -59,16 +69,21 @@ final readonly class CycleBaseline
         $docblockEnabled = $payload['docblockEnabled'] ?? null;
         $excludePatterns = $payload['excludePatterns'] ?? null;
         $cycles = $payload['cycles'] ?? null;
+        // この2つは省略できるが、null は省略ではなく不正な値として扱う
+        $ignoreWiring = array_key_exists('ignoreWiring', $payload) ? $payload['ignoreWiring'] : false;
+        $compositionRoots = array_key_exists('compositionRoots', $payload) ? $payload['compositionRoots'] : [];
         if (!is_int($namespaceDepth) || $namespaceDepth < 1
             || !is_bool($docblockEnabled)
             || !self::isStringList($excludePatterns)
-            || !self::isCycleList($cycles)) {
+            || !self::isCycleList($cycles)
+            || !is_bool($ignoreWiring)
+            || !self::isStringList($compositionRoots)
+            || array_key_exists('', self::normalizeCompositionRoots($compositionRoots))) {
             throw new InvalidArgumentException('循環ベースラインの内容が不正です。');
         }
 
-        /** @var list<string> $excludePatterns */
         /** @var list<list<string>> $cycles */
-        return self::create($namespaceDepth, $docblockEnabled, $excludePatterns, $cycles);
+        return self::create($namespaceDepth, $docblockEnabled, $excludePatterns, $cycles, $ignoreWiring, $compositionRoots);
     }
 
     public function toJson(): string
@@ -80,6 +95,8 @@ final readonly class CycleBaseline
                     'namespaceDepth' => $this->namespaceDepth,
                     'docblockEnabled' => $this->docblockEnabled,
                     'excludePatterns' => $this->excludePatterns,
+                    ...($this->ignoreWiring ? ['ignoreWiring' => true] : []),
+                    ...($this->compositionRoots !== [] ? ['compositionRoots' => $this->compositionRoots] : []),
                     'cycles' => $this->cycles,
                 ],
                 JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR,
@@ -91,9 +108,15 @@ final readonly class CycleBaseline
 
     /**
      * @param list<string> $excludePatterns
+     * @param list<string> $compositionRoots
      */
-    public function assertCompatible(int $namespaceDepth, bool $docblockEnabled, array $excludePatterns): void
-    {
+    public function assertCompatible(
+        int $namespaceDepth,
+        bool $docblockEnabled,
+        array $excludePatterns,
+        bool $ignoreWiring = false,
+        array $compositionRoots = [],
+    ): void {
         sort($excludePatterns);
         $excludePatterns = array_values(array_unique($excludePatterns));
 
@@ -109,6 +132,13 @@ final readonly class CycleBaseline
         }
         if ($this->excludePatterns !== $excludePatterns) {
             throw new InvalidArgumentException('循環ベースラインの除外パターンが一致しません。');
+        }
+        if ($this->ignoreWiring !== $ignoreWiring) {
+            throw new InvalidArgumentException('循環ベースラインの --ignore-wiring の設定が一致しません。');
+        }
+        if ($ignoreWiring
+            && array_keys(self::normalizeCompositionRoots($this->compositionRoots)) !== array_keys(self::normalizeCompositionRoots($compositionRoots))) {
+            throw new InvalidArgumentException('循環ベースラインの --composition-root の指定が一致しません。');
         }
     }
 
@@ -144,6 +174,24 @@ final readonly class CycleBaseline
     }
 
     /**
+     * 先頭の `\` を除き、大文字小文字だけが違う重複は最初の表記を残す。
+     *
+     * @param list<string> $compositionRoots
+     * @return array<string, string> 小文字にした名前 => 表記（キーの昇順）
+     */
+    private static function normalizeCompositionRoots(array $compositionRoots): array
+    {
+        $result = [];
+        foreach ($compositionRoots as $root) {
+            $root = ltrim($root, '\\');
+            $result[strtolower($root)] ??= $root;
+        }
+        ksort($result, SORT_STRING);
+
+        return $result;
+    }
+
+    /**
      * @param list<list<string>> $cycles
      * @return array<string, list<string>>
      */
@@ -157,6 +205,9 @@ final readonly class CycleBaseline
         return $result;
     }
 
+    /**
+     * @phpstan-assert-if-true list<string> $value
+     */
     private static function isStringList(mixed $value): bool
     {
         if (!is_array($value) || !array_is_list($value)) {
