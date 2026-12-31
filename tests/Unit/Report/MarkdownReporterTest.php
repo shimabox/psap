@@ -239,6 +239,44 @@ final class MarkdownReporterTest extends TestCase
         self::assertStringContainsString('- 2 additional source locations omitted', $output);
     }
 
+    public function testRendersOutOfScopeSectionInFull(): void
+    {
+        $data = new ReportData(
+            [],
+            MetricsSummary::from([]),
+            [],
+            outOfScopeDependencies: $this->outOfScopeReport(),
+        );
+
+        $output = (new MarkdownReporter())->render($data);
+
+        $expected = <<<'MARKDOWN'
+            ## Dependencies outside analysis scope
+
+            Distinct classes outside the analysis scope 3 in 2 namespaces. These are excluded from Ca, Ce, I, A and D.
+
+            | Namespace | Classes | Referencing classes |
+            |---|---:|---:|
+            | `Vendor\Support\Facades` | 2 | 2 |
+            | `(global)` | 1 | 1 |
+
+            ### `App\Http`
+
+            | Namespace | Classes | Referencing classes |
+            |---|---:|---:|
+            | `Vendor\Support\Facades` | 1 | 1 |
+            | `(global)` | 1 | 1 |
+
+            - `Vendor\Support\Facades`
+              - `App\Http\Controller` to `Vendor\Support\Facades\DB` using `static_call` at `Http/Controller.php:12`
+
+            - `(global)` no source evidence available
+
+
+            MARKDOWN;
+        self::assertSame($expected, $this->outOfScopeSection($output));
+    }
+
     public function testRendersOutOfScopeSectionWithZeroWhenNothingIsOutOfScope(): void
     {
         $data = new ReportData([], MetricsSummary::from([]), []);
@@ -246,6 +284,19 @@ final class MarkdownReporterTest extends TestCase
         $output = (new MarkdownReporter())->render($data);
 
         self::assertStringContainsString("## Dependencies outside analysis scope\n\n0 (None)", $output);
+    }
+
+    /**
+     * 解析対象外依存の節だけを、次の `## ` 見出しの直前まで切り出す。
+     */
+    private function outOfScopeSection(string $output): string
+    {
+        $start = strpos($output, "\n## Dependencies outside analysis scope\n");
+        self::assertNotFalse($start);
+        $end = strpos($output, "\n## ", $start + 1);
+        self::assertNotFalse($end);
+
+        return substr($output, $start + 1, $end - $start);
     }
 
     private function outOfScopeReport(): OutOfScopeDependencyReport
