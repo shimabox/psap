@@ -53,7 +53,8 @@ use Psap\Report\ReportData;
  *             to: string,
  *             evidence: list<array{kind: string, file: string, line: int}>
  *         }>
- *     }>
+ *     }>,
+ *     edges: list<array{from: string, to: string, classDependencyCount: int, reverseCount: int, inRepresentativePath: bool}>
  * }
  * @phpstan-type HtmlOutOfScope array{
  *     dependencyCount: int,

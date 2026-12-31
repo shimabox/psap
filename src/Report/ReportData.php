@@ -115,21 +115,35 @@ final readonly class ReportData
      *             evidence: list<array{kind: string, file: string, line: int}>
      *         }>,
      *     }>,
+     *     edges: list<array{
+     *         from: string,
+     *         to: string,
+     *         classDependencyCount: int,
+     *         reverseCount: int,
+     *         inRepresentativePath: bool,
+     *     }>,
      * }>
      */
     public function cycleGroups(): array
     {
+        if ($this->cycles === []) {
+            return [];
+        }
+
+        $edgesByCycle = $this->edgesByCycle();
         $groups = [];
         foreach ($this->cycles as $index => $components) {
+            $edges = $edgesByCycle[$index] ?? [];
             $path = $this->cyclePaths[$index] ?? [];
             $pathComponents = array_values(array_unique($path));
             $groups[] = [
                 'components' => $components,
                 'componentCount' => count($components),
-                'namespaceRelation' => $this->namespaceRelation($components),
+                'namespaceRelation' => $this->namespaceRelation($edges),
                 'representativePath' => $path,
                 'omittedComponents' => array_values(array_diff($components, $pathComponents)),
                 'dependencies' => $this->dependenciesInPath($path),
+                'edges' => $edges,
             ];
         }
 
@@ -137,12 +151,124 @@ final readonly class ReportData
     }
 
     /**
-     * @param list<string> $cycle
+     * コンポーネント間の依存1本分の根拠。
+     *
+     * cycleGroups() の edges には、出力が膨らまないよう根拠を入れていない。
+     * 必要な分だけここから引く。
+     *
+     * @return array{
+     *     from: string,
+     *     to: string,
+     *     classDependencies: list<array{
+     *         from: string,
+     *         to: string,
+     *         evidence: list<array{kind: string, file: string, line: int}>
+     *     }>,
+     * }|null
+     */
+    public function edgeDetail(string $from, string $to): ?array
+    {
+        foreach ($this->dependencyGraph->edgeDetails as $detail) {
+            if ($detail['from'] === $from && $detail['to'] === $to) {
+                return $detail;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * 循環ごとに、メンバーどうしの依存をすべて集める。
+     *
+     * 逆向きの依存があるものを先に、その中では逆向きに対して少ないものから並べる。
+     *
+     * @return array<int, list<array{
+     *     from: string,
+     *     to: string,
+     *     classDependencyCount: int,
+     *     reverseCount: int,
+     *     inRepresentativePath: bool,
+     * }>>
+     */
+    private function edgesByCycle(): array
+    {
+        // 強連結成分どうしは重ならないので、1つのコンポーネントが入る循環は1つに決まる
+        $cycleByComponent = [];
+        foreach ($this->cycles as $index => $components) {
+            foreach ($components as $component) {
+                $cycleByComponent[$component] = $index;
+            }
+        }
+
+        $countByEdge = [];
+        foreach ($this->dependencyGraph->edgeDetails as $detail) {
+            $countByEdge[$detail['from'] . "\0" . $detail['to']] = count($detail['classDependencies']);
+        }
+
+        $pathEdges = [];
+        foreach ($this->cyclePaths as $path) {
+            for ($position = 0; isset($path[$position + 1]); $position++) {
+                $pathEdges[$path[$position] . "\0" . $path[$position + 1]] = true;
+            }
+        }
+
+        $edgesByCycle = [];
+        foreach ($this->dependencyGraph->edges as [$from, $to]) {
+            $index = $cycleByComponent[$from] ?? null;
+            if ($index === null || $index !== ($cycleByComponent[$to] ?? null)) {
+                continue;
+            }
+            $edgesByCycle[$index][] = [
+                'from' => $from,
+                'to' => $to,
+                'classDependencyCount' => $countByEdge[$from . "\0" . $to] ?? 0,
+                'reverseCount' => $countByEdge[$to . "\0" . $from] ?? 0,
+                'inRepresentativePath' => isset($pathEdges[$from . "\0" . $to]),
+            ];
+        }
+
+        return array_map(self::sortEdges(...), $edgesByCycle);
+    }
+
+    /**
+     * @param list<array{from: string, to: string, classDependencyCount: int, reverseCount: int, inRepresentativePath: bool}> $edges
+     * @return list<array{from: string, to: string, classDependencyCount: int, reverseCount: int, inRepresentativePath: bool}>
+     */
+    private static function sortEdges(array $edges): array
+    {
+        // 比較のたびに割合を計算しないよう、比較キーは依存ごとに1回だけ作る
+        $sortKeys = array_map(static fn (array $edge): array => [
+            $edge['reverseCount'] === 0,
+            self::share($edge['classDependencyCount'], $edge['reverseCount']),
+            $edge['classDependencyCount'],
+            $edge['from'],
+            $edge['to'],
+        ], $edges);
+        asort($sortKeys);
+
+        $sorted = [];
+        foreach (array_keys($sortKeys) as $position) {
+            $sorted[] = $edges[$position];
+        }
+
+        return $sorted;
+    }
+
+    /** 両方向のクラス依存のうち、この向きが占める割合 */
+    private static function share(int $count, int $reverseCount): float
+    {
+        $total = $count + $reverseCount;
+
+        return $total === 0 ? 1.0 : $count / $total;
+    }
+
+    /**
+     * @param list<array{from: string, to: string, classDependencyCount: int, reverseCount: int, inRepresentativePath: bool}> $edges 1つの循環の中の依存
      * @return 'hierarchical'|'peer'
      */
-    private function namespaceRelation(array $cycle): string
+    private function namespaceRelation(array $edges): string
     {
-        foreach ($this->edgesInCycle($cycle) as [$from, $to]) {
+        foreach ($edges as ['from' => $from, 'to' => $to]) {
             if ($this->isNamespaceParent($from, $to) || $this->isNamespaceParent($to, $from)) {
                 return 'hierarchical';
             }

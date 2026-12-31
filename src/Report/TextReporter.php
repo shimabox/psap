@@ -21,6 +21,9 @@ final class TextReporter implements ReporterInterface
     private const int CYCLE_EVIDENCE_LIMIT = 3;
     private const int DEPENDENCY_SOURCE_LIMIT = 3;
 
+    /** 循環の中の依存として表示する本数の上限（verbose では全件） */
+    private const int CYCLE_EDGE_LIMIT = 5;
+
     /** 解析対象外依存のサマリで表示する名前空間グループの上限（verbose では全件） */
     private const int OUT_OF_SCOPE_GROUP_LIMIT = 5;
 
@@ -99,6 +102,7 @@ final class TextReporter implements ReporterInterface
                         implode(', ', $cycle['omittedComponents']),
                     );
                 }
+                array_push($lines, ...$this->cycleEdges($cycle['edges']));
                 $lines[] = '    Dependency evidence:';
                 foreach ($cycle['dependencies'] as $dependency) {
                     $lines[] = sprintf('      %s -> %s', $dependency['from'], $dependency['to']);
@@ -181,6 +185,37 @@ final class TextReporter implements ReporterInterface
         }
 
         return implode("\n", $lines);
+    }
+
+    /**
+     * 循環の中の依存の一覧。どちらの向きが正しいかは書かず、数だけを示す。
+     *
+     * @param list<array{from: string, to: string, classDependencyCount: int, reverseCount: int, inRepresentativePath: bool}> $edges
+     * @return list<string>
+     */
+    private function cycleEdges(array $edges): array
+    {
+        if ($edges === []) {
+            return [];
+        }
+
+        $lines = [sprintf('    Edges in this cycle (%d):', count($edges))];
+        $visibleEdges = $this->verbose ? $edges : array_slice($edges, 0, self::CYCLE_EDGE_LIMIT);
+        foreach ($visibleEdges as $edge) {
+            $lines[] = sprintf(
+                '      %s -> %s: %s (%d in the opposite direction)',
+                $edge['from'],
+                $edge['to'],
+                $this->plural($edge['classDependencyCount'], 'class dependency', 'class dependencies'),
+                $edge['reverseCount'],
+            );
+        }
+        $remaining = count($edges) - count($visibleEdges);
+        if ($remaining > 0) {
+            $lines[] = sprintf('      ... and %s', $this->plural($remaining, 'more edge', 'more edges'));
+        }
+
+        return $lines;
     }
 
     /**

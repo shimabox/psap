@@ -261,8 +261,14 @@ final class TextReporterTest extends TestCase
 
         self::assertStringContainsString('Representative shortest path: App\\A -> App\\B -> App\\A', $output);
         self::assertStringContainsString('Omitted from path (1): App\\C', $output);
-        self::assertStringNotContainsString('App\\A -> App\\C', $output);
-        self::assertStringNotContainsString('App\\C -> App\\A', $output);
+        // 代表経路にない依存は「循環の中の依存」の一覧にだけ出し、経路と根拠の欄には出さない
+        $edgesPosition = strpos($output, '    Edges in this cycle (4):');
+        $evidencePosition = strpos($output, '    Dependency evidence:');
+        self::assertNotFalse($edgesPosition);
+        self::assertNotFalse($evidencePosition);
+        $pathAndEvidence = substr($output, 0, $edgesPosition) . substr($output, $evidencePosition);
+        self::assertStringNotContainsString('App\\A -> App\\C', $pathAndEvidence);
+        self::assertStringNotContainsString('App\\C -> App\\A', $pathAndEvidence);
     }
 
     public function testOmitsCyclesSectionWhenNoCyclesExist(): void

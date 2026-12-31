@@ -598,6 +598,16 @@ final class HtmlReporter implements ReporterInterface
       overflow-wrap: anywhere;
     }
     .cycle-arrow { color: var(--pain); font-weight: 700; }
+    .cycle-edges { border: 1px solid var(--grid); overflow: auto; }
+    .cycle-edges tbody tr { cursor: default; }
+    .cycle-edges tbody tr:hover, .cycle-edges tbody tr:focus-within { background: transparent; }
+    .cycle-edges th:nth-child(2), .cycle-edges td:nth-child(2) { text-align: left; }
+    .cycle-edges td:nth-child(-n+2) {
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+    .cycle-edges-omitted { margin: 6px 0 0; color: var(--muted); font-size: .78rem; }
     .dependency-edge { margin-top: 12px; border: 1px solid var(--grid); }
     .dependency-edge h3 {
       margin: 0;
@@ -1014,6 +1024,14 @@ final class HtmlReporter implements ReporterInterface
           representativePath: 'Representative shortest path',
           involvedComponents: 'Components in this cycle',
           omittedFromPath: 'Not shown in the representative path',
+          edgesInCycle: 'Edges in this cycle',
+          edgeFrom: 'From',
+          edgeTo: 'To',
+          edgeClassDependencies: 'Class dependencies',
+          edgeOppositeDirection: 'Opposite direction',
+          edgeInRepresentativePath: 'In representative path',
+          edgeInRepresentativePathYes: 'yes',
+          edgesOmitted: 'Additional edges omitted: {count}',
           dependencyEvidence: 'Dependency evidence',
           noClassDependencies: 'No class dependencies were recorded for this edge.',
           noSourceEvidence: 'No source-location evidence was recorded.',
@@ -1149,6 +1167,14 @@ final class HtmlReporter implements ReporterInterface
           representativePath: '代表となる最短経路',
           involvedComponents: 'この循環に含まれるコンポーネント',
           omittedFromPath: '代表経路に含まれないコンポーネント',
+          edgesInCycle: 'この循環の中の依存',
+          edgeFrom: '依存元',
+          edgeTo: '依存先',
+          edgeClassDependencies: 'クラス依存',
+          edgeOppositeDirection: '逆向き',
+          edgeInRepresentativePath: '代表経路',
+          edgeInRepresentativePathYes: '含む',
+          edgesOmitted: '省略した依存 {count}本',
           dependencyEvidence: '依存の根拠',
           noClassDependencies: 'この辺にはクラス単位の依存が記録されていません。',
           noSourceEvidence: 'ソース位置の根拠は記録されていません。',
@@ -1285,6 +1311,7 @@ final class HtmlReporter implements ReporterInterface
       // carries every namespace, every component and every piece of evidence, so
       // expanding is a pure client-side switch.
       const OUT_OF_SCOPE_PREVIEW_LIMIT = 10;
+      const CYCLE_EDGE_LIMIT = 20;
       let locale = 'en';
       let selected = null;
       let selectedGroup = [];
@@ -1724,6 +1751,43 @@ final class HtmlReporter implements ReporterInterface
         });
       }
 
+      // Every dependency between members of one cycle. Only counts are shown:
+      // the smaller direction is not necessarily the unintended one.
+      function renderCycleEdges(parent, edges) {
+        if (edges.length === 0) return;
+        appendTextElement(parent, 'p', `${t('edgesInCycle')} (${edges.length})`, 'cycle-label');
+
+        const table = document.createElement('table');
+        const head = document.createElement('thead');
+        const headRow = document.createElement('tr');
+        ['edgeFrom', 'edgeTo', 'edgeClassDependencies', 'edgeOppositeDirection', 'edgeInRepresentativePath']
+          .forEach((key) => { appendTextElement(headRow, 'th', t(key)).scope = 'col'; });
+        head.append(headRow);
+        table.append(head);
+
+        const body = document.createElement('tbody');
+        edges.slice(0, CYCLE_EDGE_LIMIT).forEach((edge) => {
+          const row = document.createElement('tr');
+          appendTextElement(row, 'td', edge.from);
+          appendTextElement(row, 'td', edge.to);
+          appendTextElement(row, 'td', String(edge.classDependencyCount));
+          appendTextElement(row, 'td', String(edge.reverseCount));
+          appendTextElement(row, 'td', edge.inRepresentativePath ? t('edgeInRepresentativePathYes') : '');
+          body.append(row);
+        });
+        table.append(body);
+
+        const wrap = document.createElement('div');
+        wrap.className = 'cycle-edges';
+        wrap.append(table);
+        parent.append(wrap);
+
+        const remaining = edges.length - CYCLE_EDGE_LIMIT;
+        if (remaining > 0) {
+          appendTextElement(parent, 'p', t('edgesOmitted', { count: remaining }), 'cycle-edges-omitted');
+        }
+      }
+
       function renderCycles() {
         cyclePanel.hidden = report.cycles.length === 0;
         cycleGroups.replaceChildren();
@@ -1762,6 +1826,8 @@ final class HtmlReporter implements ReporterInterface
             cycle.omittedComponents.forEach((name) => appendTextElement(omitted, 'code', name));
             body.append(omitted);
           }
+
+          renderCycleEdges(body, cycle.edges);
 
           appendTextElement(body, 'p', t('dependencyEvidence'), 'cycle-label');
           cycle.dependencies.forEach((dependency) => {
@@ -2038,6 +2104,13 @@ HTML);
      *                 to: string,
      *                 evidence: list<array{kind: string, file: string, line: int}>
      *             }>
+     *         }>,
+     *         edges: list<array{
+     *             from: string,
+     *             to: string,
+     *             classDependencyCount: int,
+     *             reverseCount: int,
+     *             inRepresentativePath: bool,
      *         }>
      *     }>
      * }
