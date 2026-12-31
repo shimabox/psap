@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psap\Report;
 
 use Psap\Component\OutOfScopeDependencyGroup;
+use Psap\Component\OutOfScopeDependencyReport;
 use Psap\Diagnostic\DiagnosticFormatter;
 use Psap\Metrics\ComponentMetrics;
 use Psap\Metrics\Zone;
@@ -27,6 +28,14 @@ final class MarkdownReporter implements ReporterInterface
 
     /** 解析対象外依存で名前空間グループごとに表示する代表証拠の上限 */
     private const int OUT_OF_SCOPE_EVIDENCE_LIMIT = 3;
+
+    /** 解析対象外依存の要約で表示する名前空間とコンポーネントそれぞれの上限（verbose では全件） */
+    private const int OUT_OF_SCOPE_SUMMARY_LIMIT = 10;
+
+    public function __construct(
+        private readonly bool $verbose = false,
+    ) {
+    }
 
     public function render(ReportData $data): string
     {
@@ -367,7 +376,8 @@ final class MarkdownReporter implements ReporterInterface
     }
 
     /**
-     * 解析対象外依存。0件でも見出しは必ず出す（レポートの構成を安定させるため）。
+     * 解析対象外依存。通常は要約のみ、verbose ではコンポーネント別詳細と証拠も出す。
+     * 0件でも見出しは必ず出す（レポートの構成を安定させるため）。
      *
      * @return list<string>
      */
@@ -387,6 +397,13 @@ final class MarkdownReporter implements ReporterInterface
             $report->groupCount() === 1 ? '' : 's',
         );
         $lines[] = '';
+
+        if (!$this->verbose) {
+            array_push($lines, ...$this->outOfScopeSummary($report));
+
+            return $lines;
+        }
+
         $lines[] = '| Namespace | Classes | Referencing classes |';
         $lines[] = '|---|---:|---:|';
         foreach ($report->groups as $group) {
@@ -417,6 +434,56 @@ final class MarkdownReporter implements ReporterInterface
                 $lines = [...$lines, ...$this->outOfScopeGroupEvidence($group)];
             }
         }
+
+        return $lines;
+    }
+
+    /**
+     * 解析対象外依存の要約。集計は件数の多い順に並んでいるため、先頭から上限までを出す。
+     *
+     * @return list<string>
+     */
+    private function outOfScopeSummary(OutOfScopeDependencyReport $report): array
+    {
+        $lines = [
+            '| Namespace | Classes | Referencing classes |',
+            '|---|---:|---:|',
+        ];
+        $visibleGroups = array_slice($report->groups, 0, self::OUT_OF_SCOPE_SUMMARY_LIMIT);
+        foreach ($visibleGroups as $group) {
+            $lines[] = sprintf(
+                '| %s | %d | %d |',
+                $this->code($group->namespace),
+                $group->dependencyCount(),
+                $group->sourceCount(),
+            );
+        }
+        $lines[] = '';
+
+        $remainingGroups = count($report->groups) - count($visibleGroups);
+        if ($remainingGroups > 0) {
+            $lines[] = sprintf('%d additional namespace%s omitted.', $remainingGroups, $remainingGroups === 1 ? '' : 's');
+            $lines[] = '';
+        }
+
+        if ($report->components !== []) {
+            $lines[] = '| Component | Classes |';
+            $lines[] = '|---|---:|';
+            $visibleComponents = array_slice($report->components, 0, self::OUT_OF_SCOPE_SUMMARY_LIMIT);
+            foreach ($visibleComponents as $component) {
+                $lines[] = sprintf('| %s | %d |', $this->code($component->name), $component->dependencyCount());
+            }
+            $lines[] = '';
+
+            $remainingComponents = count($report->components) - count($visibleComponents);
+            if ($remainingComponents > 0) {
+                $lines[] = sprintf('%d additional component%s omitted.', $remainingComponents, $remainingComponents === 1 ? '' : 's');
+                $lines[] = '';
+            }
+        }
+
+        $lines[] = 'Run with `-v` or `--format json` for the full list and source locations.';
+        $lines[] = '';
 
         return $lines;
     }
