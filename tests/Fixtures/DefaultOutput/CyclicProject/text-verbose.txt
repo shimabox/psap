@@ -1,0 +1,63 @@
+psap - Stable Abstractions Principle metrics
+Namespace depth: 3
+Analysis coverage: 100.00% (5/5 selected files)
+Files: discovered=5, analyzed=5, excluded=0, skipped=0
+
+Component         Classes  Ca  Ce     I     A     D  Zone
+----------------  -------  --  --  ----  ----  ----  ----------
+Fixture\Cyclic\A        1   1   1  0.50  0.00  0.50
+Fixture\Cyclic\B        1   1   1  0.50  0.00  0.50
+Fixture\Cyclic\C        1   1   1  0.50  0.00  0.50
+Fixture\Cyclic\D        1   1   1  0.50  0.00  0.50
+Fixture\Cyclic\E        1   1   1  0.50  0.00  0.50
+
+Statistics: mean(D)=0.50, variance(D)=0.00
+
+Cycles (ADP violation):
+  - Cycle 1 (2 components, peer namespaces)
+    Components: Fixture\Cyclic\A, Fixture\Cyclic\B
+    Representative shortest path: Fixture\Cyclic\A -> Fixture\Cyclic\B -> Fixture\Cyclic\A
+    Edges in this cycle (2):
+      Fixture\Cyclic\A -> Fixture\Cyclic\B: 1 class dependency (1 in the opposite direction)
+      Fixture\Cyclic\B -> Fixture\Cyclic\A: 1 class dependency (1 in the opposite direction)
+    Dependency evidence:
+      Fixture\Cyclic\A -> Fixture\Cyclic\B
+        - Fixture\Cyclic\A\Foo -> Fixture\Cyclic\B\Bar
+          parameter_type at A/Foo.php:12
+      Fixture\Cyclic\B -> Fixture\Cyclic\A
+        - Fixture\Cyclic\B\Bar -> Fixture\Cyclic\A\Foo
+          parameter_type at B/Bar.php:12
+  - Cycle 2 (3 components, peer namespaces)
+    Components: Fixture\Cyclic\C, Fixture\Cyclic\D, Fixture\Cyclic\E
+    Representative shortest path: Fixture\Cyclic\C -> Fixture\Cyclic\D -> Fixture\Cyclic\E -> Fixture\Cyclic\C
+    Edges in this cycle (3):
+      Fixture\Cyclic\C -> Fixture\Cyclic\D: 1 class dependency (0 in the opposite direction)
+      Fixture\Cyclic\D -> Fixture\Cyclic\E: 1 class dependency (0 in the opposite direction)
+      Fixture\Cyclic\E -> Fixture\Cyclic\C: 1 class dependency (0 in the opposite direction)
+    Dependency evidence:
+      Fixture\Cyclic\C -> Fixture\Cyclic\D
+        - Fixture\Cyclic\C\Baz -> Fixture\Cyclic\D\Qux
+          parameter_type at C/Baz.php:12
+      Fixture\Cyclic\D -> Fixture\Cyclic\E
+        - Fixture\Cyclic\D\Qux -> Fixture\Cyclic\E\Quux
+          parameter_type at D/Qux.php:12
+      Fixture\Cyclic\E -> Fixture\Cyclic\C
+        - Fixture\Cyclic\E\Quux -> Fixture\Cyclic\C\Baz
+          parameter_type at E/Quux.php:12
+
+Dependencies outside analysis scope: 0 classes in 0 namespaces
+
+Classes in Fixture\Cyclic\A:
+  - Fixture\Cyclic\A\Foo (concrete)
+
+Classes in Fixture\Cyclic\B:
+  - Fixture\Cyclic\B\Bar (concrete)
+
+Classes in Fixture\Cyclic\C:
+  - Fixture\Cyclic\C\Baz (concrete)
+
+Classes in Fixture\Cyclic\D:
+  - Fixture\Cyclic\D\Qux (concrete)
+
+Classes in Fixture\Cyclic\E:
+  - Fixture\Cyclic\E\Quux (concrete)

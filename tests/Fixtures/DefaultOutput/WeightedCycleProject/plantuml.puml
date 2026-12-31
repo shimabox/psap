@@ -1,0 +1,21 @@
+@startuml
+' psap - SAP metrics
+skinparam rectangle {
+  BackgroundColor White
+  BorderColor Black
+}
+rectangle "Fixture\\WeightedCycle\\A\nI=0.33 A=0.00 D=0.67" as C1 #FFCCCC
+rectangle "Fixture\\WeightedCycle\\B\nI=0.67 A=0.00 D=0.33" as C2
+rectangle "Fixture\\WeightedCycle\\C\nI=0.50 A=0.00 D=0.50" as C3
+C1 -[#red,thickness=2]-> C2
+C2 -[#red,thickness=2]-> C1
+C2 --> C3
+C3 --> C1
+
+legend right
+  Pain Zone = #FFCCCC
+  Useless Zone = #FFF2CC
+  Normal = no color
+  Red edge = shortest cycle path (ADP violation)
+endlegend
+@enduml

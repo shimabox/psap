@@ -1,0 +1,13 @@
+{
+    "schemaVersion": 1,
+    "namespaceDepth": 3,
+    "docblockEnabled": true,
+    "excludePatterns": [],
+    "cycles": [
+        [
+            "Fixture\\WeightedCycle\\A",
+            "Fixture\\WeightedCycle\\B",
+            "Fixture\\WeightedCycle\\C"
+        ]
+    ]
+}
