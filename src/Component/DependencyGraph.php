@@ -122,6 +122,58 @@ final readonly class DependencyGraph
     }
 
     /**
+     * 指定したクラスからのクラス依存を除いたグラフを返す。
+     *
+     * クラス依存が1つも残らないコンポーネント間の依存は、edges と edgeDetails の両方から除く。
+     * edgeDetails に載っていない依存は、どのクラスからの依存か分からないため残す。
+     *
+     * @param list<string> $sourceFqcns
+     * @return self 何も除かなければ $this
+     */
+    public function withoutClassDependenciesFrom(array $sourceFqcns): self
+    {
+        $sources = array_fill_keys(array_map(strtolower(...), $sourceFqcns), true);
+
+        $edgeDetails = [];
+        $emptiedEdges = [];
+        $removed = false;
+        foreach ($this->edgeDetails as $detail) {
+            $remaining = [];
+            foreach ($detail['classDependencies'] as $classDependency) {
+                if (!isset($sources[strtolower($classDependency['from'])])) {
+                    $remaining[] = $classDependency;
+                }
+            }
+
+            if (count($remaining) === count($detail['classDependencies'])) {
+                $edgeDetails[] = $detail;
+
+                continue;
+            }
+
+            $removed = true;
+            if ($remaining === []) {
+                $emptiedEdges[$detail['from'] . "\0" . $detail['to']] = true;
+
+                continue;
+            }
+            $detail['classDependencies'] = $remaining;
+            $edgeDetails[] = $detail;
+        }
+
+        if (!$removed) {
+            return $this;
+        }
+
+        $edges = array_values(array_filter(
+            $this->edges,
+            static fn (array $edge): bool => !isset($emptiedEdges[$edge[0] . "\0" . $edge[1]]),
+        ));
+
+        return new self($this->nodes, $edges, $edgeDetails);
+    }
+
+    /**
      * クラスの FQCN → 所属コンポーネント名 の対応表を作る（MetricsCalculator と同じ考え方）。
      *
      * @param list<Component> $components

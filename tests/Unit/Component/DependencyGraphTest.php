@@ -152,4 +152,125 @@ final class DependencyGraphTest extends TestCase
 
         self::assertSame([['App\\A', 'App\\B']], $graph->edges);
     }
+
+    public function testRemovesOnlyClassDependenciesFromTheGivenClasses(): void
+    {
+        $graph = $this->graph([['A', 'B', ['A\\Provider', 'A\\Service']]]);
+
+        $reduced = $graph->withoutClassDependenciesFrom(['A\\Provider']);
+
+        self::assertSame([['A', 'B']], $reduced->edges);
+        self::assertSame([[
+            'from' => 'A',
+            'to' => 'B',
+            'classDependencies' => [['from' => 'A\\Service', 'to' => 'B\\Target', 'evidence' => []]],
+        ]], $reduced->edgeDetails);
+    }
+
+    public function testRemovesEmptiedEdgeFromEdgesAndDetailsButKeepsNodes(): void
+    {
+        $graph = $this->graph([['A', 'B', ['A\\Provider', 'A\\Other']]]);
+
+        $reduced = $graph->withoutClassDependenciesFrom(['A\\Provider', 'A\\Other']);
+
+        self::assertSame([], $reduced->edges);
+        self::assertSame([], $reduced->edgeDetails);
+        self::assertSame(['A', 'B'], $reduced->nodes);
+    }
+
+    public function testKeepsOrderOfRemainingEdgesAsList(): void
+    {
+        // 名前順ではない並びにして、並べ替えていないことも確かめる
+        $graph = $this->graph([
+            ['C', 'A', ['C\\Service']],
+            ['A', 'B', ['A\\Provider']],
+            ['B', 'C', ['B\\Service']],
+        ]);
+
+        $reduced = $graph->withoutClassDependenciesFrom(['A\\Provider']);
+
+        self::assertSame([['C', 'A'], ['B', 'C']], $reduced->edges);
+        self::assertSame(
+            [0 => 'C', 1 => 'B'],
+            array_map(static fn (array $detail): string => $detail['from'], $reduced->edgeDetails),
+        );
+    }
+
+    public function testKeepsRemainingClassDependenciesAsList(): void
+    {
+        $graph = $this->graph([['A', 'B', ['A\\First', 'A\\Provider', 'A\\Last']]]);
+
+        $reduced = $graph->withoutClassDependenciesFrom(['A\\Provider']);
+
+        self::assertSame([
+            ['from' => 'A\\First', 'to' => 'B\\Target', 'evidence' => []],
+            ['from' => 'A\\Last', 'to' => 'B\\Target', 'evidence' => []],
+        ], $reduced->edgeDetails[0]['classDependencies']);
+    }
+
+    public function testReturnsSameInstanceWhenNothingIsRemoved(): void
+    {
+        $graph = $this->graph([['A', 'B', ['A\\Service']]]);
+
+        self::assertSame($graph, $graph->withoutClassDependenciesFrom([]));
+        self::assertSame($graph, $graph->withoutClassDependenciesFrom(['A\\Unknown']));
+    }
+
+    public function testIgnoresLetterCaseOfSourceClasses(): void
+    {
+        $graph = $this->graph([['A', 'B', ['A\\Provider']]]);
+
+        self::assertSame([], $graph->withoutClassDependenciesFrom(['a\\PROVIDER'])->edges);
+    }
+
+    public function testKeepsDependenciesPointingToTheGivenClasses(): void
+    {
+        $graph = $this->graph([['A', 'B', ['A\\Service']]]);
+
+        self::assertSame($graph, $graph->withoutClassDependenciesFrom(['B\\Target']));
+    }
+
+    public function testKeepsEdgesWithoutDetails(): void
+    {
+        $graph = $this->graph([['A', 'B', ['A\\Provider']]]);
+        $graph = new DependencyGraph($graph->nodes, [...$graph->edges, ['B', 'A']], $graph->edgeDetails);
+
+        self::assertSame([['B', 'A']], $graph->withoutClassDependenciesFrom(['A\\Provider'])->edges);
+    }
+
+    public function testDoesNotModifyTheOriginalGraph(): void
+    {
+        $graph = $this->graph([['A', 'B', ['A\\Provider', 'A\\Service']], ['B', 'A', ['B\\Provider']]]);
+
+        $graph->withoutClassDependenciesFrom(['A\\Provider', 'B\\Provider']);
+
+        self::assertSame([['A', 'B'], ['B', 'A']], $graph->edges);
+        self::assertSame(['A\\Provider', 'A\\Service'], array_column($graph->edgeDetails[0]['classDependencies'], 'from'));
+        self::assertSame(['B\\Provider'], array_column($graph->edgeDetails[1]['classDependencies'], 'from'));
+    }
+
+    /**
+     * @param list<array{string, string, list<string>}> $edges [依存元, 依存先, 依存元のクラス]
+     */
+    private function graph(array $edges): DependencyGraph
+    {
+        $nodes = [];
+        $pairs = [];
+        $details = [];
+        foreach ($edges as [$from, $to, $sources]) {
+            $nodes[$from] = $from;
+            $nodes[$to] = $to;
+            $pairs[] = [$from, $to];
+            $details[] = [
+                'from' => $from,
+                'to' => $to,
+                'classDependencies' => array_map(
+                    static fn (string $source): array => ['from' => $source, 'to' => $to . '\\Target', 'evidence' => []],
+                    $sources,
+                ),
+            ];
+        }
+
+        return new DependencyGraph(array_values($nodes), $pairs, $details);
+    }
 }
