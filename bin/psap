@@ -56,6 +56,6 @@ register_shutdown_function(static function () use (&$reservedMemory): void {
     );
 });
 
-$application = new Application('psap', '0.1.7');
+$application = new Application('psap', '0.1.8');
 $application->add(new AnalyzeCommand());
 $application->run();
