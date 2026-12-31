@@ -44,6 +44,7 @@ final class JsonReporter implements ReporterInterface
                 'newCycles' => $data->cycleBaselineComparison->newCycles,
                 'resolvedCycles' => $data->cycleBaselineComparison->resolvedCycles,
             ],
+            'wiring' => $data->wiringSummary(),
             'fileCoverage' => $data->analysisCoverage === null ? null : [
                 'discovered' => $data->analysisCoverage->discovered,
                 'selected' => $data->analysisCoverage->selected,

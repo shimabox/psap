@@ -55,7 +55,8 @@ use Psap\Report\ReportData;
  *     representativePath: list<string>,
  *     omittedComponents: list<string>,
  *     dependencies: list<Dependency>,
- *     edges: list<array{from: string, to: string, classDependencyCount: int, reverseCount: int, inRepresentativePath: bool}>,
+ *     edges: list<array{from: string, to: string, classDependencyCount: int, reverseCount: int, inRepresentativePath: bool, wiringCount: int}>,
+ *     wiringOnly: bool,
  * }
  * @phpstan-type JsonReport array{
  *     summary: array{componentCount: int, namespaceDepth: int|null, metricsEvaluable: bool, meanDistance: float|null, varianceDistance: float|null},
@@ -77,6 +78,13 @@ use Psap\Report\ReportData;
  *     cyclePaths: list<array{path: list<string>, dependencies: list<Dependency>}>,
  *     cycleGroups: list<CycleGroup>,
  *     cycleBaselineComparison: array{hasChanges: bool, newCycles: list<list<string>>, resolvedCycles: list<list<string>>}|null,
+ *     wiring: array{
+ *         ignored: bool,
+ *         compositionRoots: list<string>,
+ *         classCount: int,
+ *         classes: list<string>,
+ *         ignoredClassDependencyCount: int,
+ *     },
  *     fileCoverage: array{discovered: int, selected: int, analyzed: int, excluded: int, skipped: int, analysisCoverage: float|int|null}|null,
  *     diagnostics: list<array{
  *         code: string,

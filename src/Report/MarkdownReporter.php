@@ -12,6 +12,8 @@ use Psap\Metrics\Zone;
 
 /**
  * 生成AIと人間のレビューに必要な情報を優先度順にまとめるMarkdownレポート。
+ *
+ * @phpstan-import-type CycleEdge from ReportData
  */
 final class MarkdownReporter implements ReporterInterface
 {
@@ -49,7 +51,7 @@ final class MarkdownReporter implements ReporterInterface
             ...$this->metrics($data),
             ...$this->diagnostics($data),
             ...$this->warnings($data),
-            ...$this->interpretationNotes(),
+            ...$this->interpretationNotes($data),
         ]);
     }
 
@@ -81,8 +83,29 @@ final class MarkdownReporter implements ReporterInterface
             '- Source paths ' . $this->codeList($data->sourcePaths),
             '- Docblock dependencies ' . ($data->docblockEnabled ? 'enabled' : 'disabled'),
             '- Exclude patterns ' . $this->codeList($data->excludePatterns),
+            ...$this->wiringContext($data),
             '',
         ];
+
+        return $lines;
+    }
+
+    /** @return list<string> */
+    private function wiringContext(ReportData $data): array
+    {
+        $lines = [];
+        if ($data->compositionRoots !== []) {
+            $lines[] = '- Composition roots ' . $this->codeList($data->compositionRoots);
+        }
+        if ($data->ignoreWiring) {
+            $wiring = $data->wiringSummary();
+            $lines[] = sprintf(
+                '- Cycle detection ignored %s from %d wiring class%s (--ignore-wiring)',
+                $this->classDependencies($wiring['ignoredClassDependencyCount']),
+                $wiring['classCount'],
+                $wiring['classCount'] === 1 ? '' : 'es',
+            );
+        }
 
         return $lines;
     }
@@ -121,11 +144,19 @@ final class MarkdownReporter implements ReporterInterface
                 );
             }
         } elseif ($data->cycles !== []) {
+            $wiringOnlyCount = count(array_filter($data->wiringOnlyByCycle));
             $lines[] = sprintf(
-                '%d. Review %d circular dependency group%s. Concrete paths and source locations are listed below.',
+                '%d. Review %d circular dependency group%s. Concrete paths and source locations are listed below.%s',
                 ++$priorityCount,
                 count($data->cycles),
                 count($data->cycles) === 1 ? '' : 's',
+                $wiringOnlyCount > 0
+                    ? sprintf(
+                        ' %d of them %s no cycle left without dependencies from wiring classes.',
+                        $wiringOnlyCount,
+                        $wiringOnlyCount === 1 ? 'has' : 'have',
+                    )
+                    : '',
             );
         }
 
@@ -201,6 +232,12 @@ final class MarkdownReporter implements ReporterInterface
             if ($cycle['omittedComponents'] !== []) {
                 $lines[] = '- Components outside the representative path ' . $this->codeList($cycle['omittedComponents']);
             }
+            if (ReportData::totalWiringCount($cycle['edges']) > 0) {
+                $lines[] = sprintf(
+                    '- Without dependencies from wiring classes %s cycle remains among these components',
+                    $cycle['wiringOnly'] ? 'no' : 'a',
+                );
+            }
             $lines[] = '';
 
             array_push($lines, ...$this->cycleEdges($cycle['edges']));
@@ -221,7 +258,7 @@ final class MarkdownReporter implements ReporterInterface
     /**
      * 循環の中の依存の一覧。どちらの向きが正しいかは書かず、数だけを示す。
      *
-     * @param list<array{from: string, to: string, classDependencyCount: int, reverseCount: int, inRepresentativePath: bool}> $edges
+     * @param list<CycleEdge> $edges
      * @return list<string>
      */
     private function cycleEdges(array $edges): array
@@ -230,39 +267,55 @@ final class MarkdownReporter implements ReporterInterface
             return [];
         }
 
+        // 上限で表に出ない依存にだけ件数があるときも列を出し、省略の行の件数と合わせて読めるようにする
+        $showsWiring = ReportData::totalWiringCount($edges) > 0;
         $lines = [
             sprintf('#### Edges in this cycle (%d)', count($edges)),
             '',
-            '| From | To | Class dependencies | Opposite direction | In representative path |',
-            '|---|---|---:|---:|---|',
+            '| From | To | Class dependencies | Opposite direction | In representative path |' . ($showsWiring ? ' From wiring classes |' : ''),
+            '|---|---|---:|---:|---|' . ($showsWiring ? '---:|' : ''),
         ];
         $visibleEdges = array_slice($edges, 0, self::CYCLE_EDGE_LIMIT);
         foreach ($visibleEdges as $edge) {
             $lines[] = sprintf(
-                '| %s | %s | %d | %d | %s |',
+                '| %s | %s | %d | %d | %s |%s',
                 $this->code($edge['from']),
                 $this->code($edge['to']),
                 $edge['classDependencyCount'],
                 $edge['reverseCount'],
                 $edge['inRepresentativePath'] ? 'yes' : '',
+                $showsWiring ? sprintf(' %d |', $edge['wiringCount']) : '',
             );
         }
         $lines[] = '';
 
-        $remaining = count($edges) - count($visibleEdges);
-        if ($remaining > 0) {
-            $lines[] = sprintf('%d additional edge%s omitted.', $remaining, $remaining === 1 ? '' : 's');
+        $omittedEdges = array_slice($edges, count($visibleEdges));
+        if ($omittedEdges !== []) {
+            $omittedWiringCount = ReportData::totalWiringCount($omittedEdges);
+            $lines[] = sprintf(
+                '%d additional edge%s omitted%s.',
+                count($omittedEdges),
+                count($omittedEdges) === 1 ? '' : 's',
+                $omittedWiringCount > 0
+                    ? sprintf(', including %s from wiring classes', $this->classDependencies($omittedWiringCount))
+                    : '',
+            );
             $lines[] = '';
         }
 
         return $lines;
     }
 
+    private function classDependencies(int $count): string
+    {
+        return sprintf('%d class dependenc%s', $count, $count === 1 ? 'y' : 'ies');
+    }
+
     /**
      * 代表経路とは別に根拠を出す依存。代表経路の分は根拠がもう出ているので選ばない。
      *
-     * @param list<array{from: string, to: string, classDependencyCount: int, reverseCount: int, inRepresentativePath: bool}> $edges
-     * @return list<array{from: string, to: string, classDependencyCount: int, reverseCount: int, inRepresentativePath: bool}>
+     * @param list<CycleEdge> $edges
+     * @return list<CycleEdge>
      */
     private function edgesNeedingEvidence(array $edges): array
     {
@@ -596,9 +649,9 @@ final class MarkdownReporter implements ReporterInterface
     }
 
     /** @return list<string> */
-    private function interpretationNotes(): array
+    private function interpretationNotes(ReportData $data): array
     {
-        return [
+        $lines = [
             '## Interpretation Notes',
             '',
             '- Ca measures incoming dependencies and Ce measures outgoing dependencies.',
@@ -607,6 +660,11 @@ final class MarkdownReporter implements ReporterInterface
             '- Source evidence identifies why a class dependency exists. Multiple syntax kinds or locations can support the same dependency.',
             '- Dependencies outside analysis scope are references to classes that are not part of the analyzed set. They do not affect Ca, Ce, I, A or D. PHP built-in types are excluded from that count.',
         ];
+        if ($data->needsWiringNote()) {
+            $lines[] = '- A wiring class registers implementations in a DI container. psap detects one by a known base class such as a Laravel ServiceProvider, or by --composition-root. This is a label, not a judgement of the dependency. Ca, Ce, I, A and D always include these dependencies.';
+        }
+
+        return $lines;
     }
 
     private function decimal(float $value): string

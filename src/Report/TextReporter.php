@@ -15,6 +15,8 @@ use Psap\Metrics\Zone;
  *
  * コンポーネント一覧を表形式で出し、苦痛ゾーン・無駄ゾーン該当コンポーネントには警告と
  * 所属クラス一覧を表示する。verbose=true のときは全コンポーネントのクラス一覧を表示する。
+ *
+ * @phpstan-import-type CycleEdge from ReportData
  */
 final class TextReporter implements ReporterInterface
 {
@@ -64,6 +66,14 @@ final class TextReporter implements ReporterInterface
                 number_format($data->analysisCoverage->skipped),
             );
         }
+        if ($data->ignoreWiring) {
+            $wiring = $data->wiringSummary();
+            $lines[] = sprintf(
+                'Cycle detection: ignored %s from %s (--ignore-wiring)',
+                $this->plural($wiring['ignoredClassDependencyCount'], 'class dependency', 'class dependencies'),
+                $this->plural($wiring['classCount'], 'wiring class', 'wiring classes'),
+            );
+        }
         $lines[] = '';
 
         $widths = $this->calculateColumnWidths($data->componentMetrics);
@@ -100,6 +110,12 @@ final class TextReporter implements ReporterInterface
                         '    Omitted from path (%d): %s',
                         count($cycle['omittedComponents']),
                         implode(', ', $cycle['omittedComponents']),
+                    );
+                }
+                if (ReportData::totalWiringCount($cycle['edges']) > 0) {
+                    $lines[] = sprintf(
+                        '    Without dependencies from wiring classes: %s cycle remains among these components',
+                        $cycle['wiringOnly'] ? 'no' : 'a',
                     );
                 }
                 array_push($lines, ...$this->cycleEdges($cycle['edges']));
@@ -190,7 +206,7 @@ final class TextReporter implements ReporterInterface
     /**
      * 循環の中の依存の一覧。どちらの向きが正しいかは書かず、数だけを示す。
      *
-     * @param list<array{from: string, to: string, classDependencyCount: int, reverseCount: int, inRepresentativePath: bool}> $edges
+     * @param list<CycleEdge> $edges
      * @return list<string>
      */
     private function cycleEdges(array $edges): array
@@ -203,16 +219,24 @@ final class TextReporter implements ReporterInterface
         $visibleEdges = $this->verbose ? $edges : array_slice($edges, 0, self::CYCLE_EDGE_LIMIT);
         foreach ($visibleEdges as $edge) {
             $lines[] = sprintf(
-                '      %s -> %s: %s (%d in the opposite direction)',
+                '      %s -> %s: %s (%d in the opposite direction)%s',
                 $edge['from'],
                 $edge['to'],
                 $this->plural($edge['classDependencyCount'], 'class dependency', 'class dependencies'),
                 $edge['reverseCount'],
+                $edge['wiringCount'] > 0 ? sprintf(', %d from wiring classes', $edge['wiringCount']) : '',
             );
         }
-        $remaining = count($edges) - count($visibleEdges);
-        if ($remaining > 0) {
-            $lines[] = sprintf('      ... and %s', $this->plural($remaining, 'more edge', 'more edges'));
+        $omittedEdges = array_slice($edges, count($visibleEdges));
+        if ($omittedEdges !== []) {
+            $omittedWiringCount = ReportData::totalWiringCount($omittedEdges);
+            $lines[] = sprintf(
+                '      ... and %s%s',
+                $this->plural(count($omittedEdges), 'more edge', 'more edges'),
+                $omittedWiringCount > 0
+                    ? sprintf(', %s from wiring classes', $this->plural($omittedWiringCount, 'class dependency', 'class dependencies'))
+                    : '',
+            );
         }
 
         return $lines;

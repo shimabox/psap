@@ -25,7 +25,8 @@ use Symfony\Component\Console\Tester\CommandTester;
  *     representativePath: list<string>,
  *     omittedComponents: list<string>,
  *     dependencies: list<Dependency>,
- *     edges: list<array{from: string, to: string, classDependencyCount: int, reverseCount: int, inRepresentativePath: bool}>,
+ *     edges: list<array{from: string, to: string, classDependencyCount: int, reverseCount: int, inRepresentativePath: bool, wiringCount: int}>,
+ *     wiringOnly: bool,
  * }
  * @phpstan-type JsonReport array{
  *     summary: array{componentCount: int, namespaceDepth: int|null, metricsEvaluable: bool, meanDistance: float|null, varianceDistance: float|null},
@@ -64,6 +65,13 @@ use Symfony\Component\Console\Tester\CommandTester;
  *     cyclePaths: list<array{path: list<string>, dependencies: list<Dependency>}>,
  *     cycleGroups: list<CycleGroup>,
  *     cycleBaselineComparison: array{hasChanges: bool, newCycles: list<list<string>>, resolvedCycles: list<list<string>>}|null,
+ *     wiring: array{
+ *         ignored: bool,
+ *         compositionRoots: list<string>,
+ *         classCount: int,
+ *         classes: list<string>,
+ *         ignoredClassDependencyCount: int,
+ *     },
  *     fileCoverage: array{discovered: int, selected: int, analyzed: int, excluded: int, skipped: int, analysisCoverage: float|int|null}|null,
  *     diagnostics: list<array{
  *         code: string,
@@ -86,8 +94,20 @@ final class AnalyzeCommandTest extends TestCase
     private const BROKEN_PROJECT = __DIR__ . '/../Fixtures/BrokenProject';
     private const FUNCTION_ONLY_PROJECT = __DIR__ . '/../Fixtures/FunctionOnlyProject';
     private const OUT_OF_SCOPE_PROJECT = __DIR__ . '/../Fixtures/OutOfScopeProject';
+    private const WIRING_PROJECT = __DIR__ . '/../Fixtures/WiringProject';
+
+    private const MARKDOWN_WIRING_NOTE = '- A wiring class registers implementations in a DI container.'
+        . ' psap detects one by a known base class such as a Laravel ServiceProvider, or by --composition-root.'
+        . ' This is a label, not a judgement of the dependency. Ca, Ce, I, A and D always include these dependencies.';
+
+    private const HTML_WIRING_HELP = 'data-i18n="wiringHelp">A wiring class registers implementations in a DI container.'
+        . ' psap detects one by a known base class such as a Laravel ServiceProvider, or by --composition-root.'
+        . ' This is a label, not a judgement of the dependency.</p>';
 
     private string $originalMemoryLimit;
+
+    /** @var list<string> テストの後に消すファイル */
+    private array $temporaryFiles = [];
 
     /**
      * 解析を動かすと memory_limit が変わるため、テストごとに元へ戻す。
@@ -100,6 +120,9 @@ final class AnalyzeCommandTest extends TestCase
     protected function tearDown(): void
     {
         ini_set('memory_limit', $this->originalMemoryLimit);
+        foreach ($this->temporaryFiles as $file) {
+            @unlink($file);
+        }
     }
 
     public function testTextFormatRendersTableAndExitsSuccessfully(): void
@@ -579,10 +602,10 @@ final class AnalyzeCommandTest extends TestCase
         $decoded = $this->decodeJson($tester->getDisplay());
         self::assertCount(1, $decoded['cycleGroups']);
         self::assertSame([
-            ['Fixture\\WeightedCycle\\B', 'Fixture\\WeightedCycle\\A', 1, 3, true],
-            ['Fixture\\WeightedCycle\\A', 'Fixture\\WeightedCycle\\B', 3, 1, true],
-            ['Fixture\\WeightedCycle\\B', 'Fixture\\WeightedCycle\\C', 1, 0, false],
-            ['Fixture\\WeightedCycle\\C', 'Fixture\\WeightedCycle\\A', 1, 0, false],
+            ['Fixture\\WeightedCycle\\B', 'Fixture\\WeightedCycle\\A', 1, 3, true, 0],
+            ['Fixture\\WeightedCycle\\A', 'Fixture\\WeightedCycle\\B', 3, 1, true, 0],
+            ['Fixture\\WeightedCycle\\B', 'Fixture\\WeightedCycle\\C', 1, 0, false, 0],
+            ['Fixture\\WeightedCycle\\C', 'Fixture\\WeightedCycle\\A', 1, 0, false, 0],
         ], array_map(static fn (array $edge): array => array_values($edge), $decoded['cycleGroups'][0]['edges']));
     }
 
@@ -1167,10 +1190,1168 @@ final class AnalyzeCommandTest extends TestCase
         self::assertTrue((new AnalyzeCommand())->getDefinition()->getOption('memory-limit')->isValueRequired());
     }
 
+    public function testIgnoreWiringRemovesCycleMadeOnlyOfWiringClasses(): void
+    {
+        $default = $this->analyzeWiring('Only', ['--format' => 'json', '--fail-on-cycle' => true]);
+        $decoded = $this->decodeJson($default->getDisplay());
+
+        self::assertSame(Command::FAILURE, $default->getStatusCode());
+        self::assertSame([['Fixture\\Wiring\\Only\\Billing', 'Fixture\\Wiring\\Only\\Infra']], $decoded['cycles']);
+        self::assertTrue($decoded['cycleGroups'][0]['wiringOnly']);
+        self::assertSame(1, $this->cycleEdge($decoded, 'Billing', 'Infra')['wiringCount']);
+        self::assertSame(0, $this->cycleEdge($decoded, 'Infra', 'Billing')['wiringCount']);
+        self::assertSame([
+            'ignored' => false,
+            'compositionRoots' => [],
+            'classCount' => 1,
+            'classes' => ['Fixture\\Wiring\\Only\\Billing\\BillingServiceProvider'],
+            'ignoredClassDependencyCount' => 0,
+        ], $decoded['wiring']);
+
+        $ignoring = $this->analyzeWiring('Only', ['--format' => 'json', '--fail-on-cycle' => true, '--ignore-wiring' => true]);
+        $decoded = $this->decodeJson($ignoring->getDisplay());
+
+        self::assertSame(Command::SUCCESS, $ignoring->getStatusCode());
+        self::assertSame([], $decoded['cycles']);
+        self::assertSame([], $decoded['cyclePaths']);
+        self::assertSame([], $decoded['cycleGroups']);
+        self::assertTrue($decoded['wiring']['ignored']);
+        self::assertSame(1, $decoded['wiring']['ignoredClassDependencyCount']);
+    }
+
+    /**
+     * @param list<array<string, bool|list<string>>> $optionSets
+     */
+    #[DataProvider('wiringOptionSetsProvider')]
+    public function testWiringOptionsDoNotChangeMetricsAndDependencies(string $fixture, array $optionSets): void
+    {
+        $expected = $this->wiringReport($fixture);
+
+        foreach ($optionSets as $options) {
+            $actual = $this->wiringReport($fixture, $options);
+
+            self::assertSame($expected['components'], $actual['components']);
+            self::assertSame($expected['summary'], $actual['summary']);
+            self::assertSame($expected['dependencies'], $actual['dependencies']);
+            self::assertSame($expected['outOfScopeDependencies'], $actual['outOfScopeDependencies']);
+        }
+    }
+
+    /**
+     * @return iterable<string, array{string, list<array<string, bool|list<string>>>}>
+     */
+    public static function wiringOptionSetsProvider(): iterable
+    {
+        $root = ['--composition-root' => ['Fixture\\Vendor\\PackageServiceProvider']];
+
+        yield 'Only' => ['Only', [['--ignore-wiring' => true]]];
+        yield 'VendorBase' => ['VendorBase', [$root, ['--ignore-wiring' => true], ['--ignore-wiring' => true, ...$root]]];
+    }
+
+    public function testIgnoreWiringKeepsCycleWithOrdinaryDependencies(): void
+    {
+        $decoded = $this->wiringReport('Mixed');
+
+        self::assertSame(2, $this->cycleEdge($decoded, 'Billing', 'Infra')['classDependencyCount']);
+        self::assertSame(1, $this->cycleEdge($decoded, 'Billing', 'Infra')['wiringCount']);
+        self::assertSame(2, $this->cycleEdge($decoded, 'Infra', 'Billing')['reverseCount']);
+        self::assertFalse($decoded['cycleGroups'][0]['wiringOnly']);
+
+        $tester = $this->analyzeWiring('Mixed', ['--format' => 'json', '--fail-on-cycle' => true, '--ignore-wiring' => true]);
+        $decoded = $this->decodeJson($tester->getDisplay());
+
+        self::assertSame(Command::FAILURE, $tester->getStatusCode());
+        self::assertSame(1, $this->cycleEdge($decoded, 'Billing', 'Infra')['classDependencyCount']);
+        self::assertSame(0, $this->cycleEdge($decoded, 'Billing', 'Infra')['wiringCount']);
+        self::assertSame(1, $this->cycleEdge($decoded, 'Infra', 'Billing')['reverseCount']);
+        self::assertSame(0, $this->cycleEdge($decoded, 'Infra', 'Billing')['wiringCount']);
+        self::assertFalse($decoded['cycleGroups'][0]['wiringOnly']);
+    }
+
+    public function testIgnoreWiringRemovesOnlyTheEvidenceOfCycles(): void
+    {
+        $decoded = $this->wiringReport('Mixed', ['--ignore-wiring' => true]);
+        $fromProvider = [
+            'from' => 'Fixture\\Wiring\\Mixed\\Billing\\BillingServiceProvider',
+            'to' => 'Fixture\\Wiring\\Mixed\\Infra\\SqlInvoiceRepository',
+            'evidence' => [['kind' => 'class_constant', 'file' => 'Billing/BillingServiceProvider.php', 'line' => 15]],
+        ];
+        $fromExporter = [
+            'from' => 'Fixture\\Wiring\\Mixed\\Billing\\InvoiceExporter',
+            'to' => 'Fixture\\Wiring\\Mixed\\Infra\\SqlInvoiceRepository',
+            'evidence' => [['kind' => 'parameter_type', 'file' => 'Billing/InvoiceExporter.php', 'line' => 12]],
+        ];
+        $remaining = [
+            'from' => 'Fixture\\Wiring\\Mixed\\Billing',
+            'to' => 'Fixture\\Wiring\\Mixed\\Infra',
+            'classDependencies' => [$fromExporter],
+        ];
+
+        self::assertSame($remaining, $decoded['cycleGroups'][0]['dependencies'][0]);
+        self::assertSame($remaining, $decoded['cyclePaths'][0]['dependencies'][0]);
+        self::assertSame(
+            [...$remaining, 'classDependencies' => [$fromProvider, $fromExporter]],
+            $decoded['dependencies'][0],
+        );
+    }
+
+    #[DataProvider('verboseCycleSectionProvider')]
+    public function testVerboseCycleSectionOmitsIgnoredWiringClasses(string $format, string $start, string $end): void
+    {
+        $options = ['--format' => $format];
+        $verbose = OutputInterface::VERBOSITY_VERBOSE;
+
+        $default = $this->between($this->analyzeWiring('Mixed', $options, $verbose)->getDisplay(), $start, $end);
+        self::assertStringContainsString('BillingServiceProvider', $default);
+
+        $ignoring = $this->between(
+            $this->analyzeWiring('Mixed', [...$options, '--ignore-wiring' => true], $verbose)->getDisplay(),
+            $start,
+            $end,
+        );
+        self::assertStringNotContainsString('BillingServiceProvider', $ignoring);
+        self::assertStringContainsString('InvoiceExporter', $ignoring);
+    }
+
+    /**
+     * @return iterable<string, array{string, string, string}>
+     */
+    public static function verboseCycleSectionProvider(): iterable
+    {
+        yield 'text' => ['text', 'Cycles (ADP violation):', 'Dependencies outside analysis scope:'];
+        yield 'markdown' => ['markdown', '## Circular Dependencies', '## Dependency Hotspots'];
+    }
+
+    public function testCountsEveryClassDependencyFromCompositionRoot(): void
+    {
+        $options = ['--format' => 'json', '--composition-root' => ['Fixture\\WeightedCycle\\A\\A1']];
+
+        $decoded = $this->decodeJson($this->analyze(self::WEIGHTED_CYCLE_PROJECT, '3', $options)->getDisplay());
+        self::assertSame(3, $this->cycleEdge($decoded, 'A', 'B')['wiringCount']);
+        self::assertSame(1, $decoded['wiring']['classCount']);
+
+        $decoded = $this->decodeJson(
+            $this->analyze(self::WEIGHTED_CYCLE_PROJECT, '3', [...$options, '--ignore-wiring' => true])->getDisplay(),
+        );
+        self::assertSame(1, $decoded['wiring']['classCount']);
+        self::assertSame(3, $decoded['wiring']['ignoredClassDependencyCount']);
+    }
+
+    public function testCompositionRootIsAddedToTheKnownBaseClasses(): void
+    {
+        $decoded = $this->wiringReport('Mixed', ['--composition-root' => ['Fixture\\Wiring\\Mixed\\Billing\\InvoiceExporter']]);
+
+        self::assertSame(2, $this->cycleEdge($decoded, 'Billing', 'Infra')['wiringCount']);
+    }
+
+    /**
+     * @param list<string> $roots
+     */
+    #[DataProvider('multipleCompositionRootsProvider')]
+    public function testAppliesEveryCompositionRoot(array $roots, int $toA, int $toC): void
+    {
+        $decoded = $this->decodeJson($this->analyze(
+            self::WEIGHTED_CYCLE_PROJECT,
+            '3',
+            ['--format' => 'json', '--composition-root' => $roots],
+        )->getDisplay());
+
+        self::assertSame($toA, $this->cycleEdge($decoded, 'B', 'A')['wiringCount']);
+        self::assertSame($toC, $this->cycleEdge($decoded, 'B', 'C')['wiringCount']);
+        self::assertSame(count($roots), $decoded['wiring']['classCount']);
+        self::assertSame($roots, $decoded['wiring']['compositionRoots']);
+    }
+
+    /**
+     * @return iterable<string, array{list<string>, int, int}>
+     */
+    public static function multipleCompositionRootsProvider(): iterable
+    {
+        yield '両方' => [['Fixture\\WeightedCycle\\B\\B2', 'Fixture\\WeightedCycle\\B\\B1'], 1, 1];
+        yield 'B→C のほうだけ' => [['Fixture\\WeightedCycle\\B\\B2'], 0, 1];
+        yield 'B→A のほうだけ' => [['Fixture\\WeightedCycle\\B\\B1'], 1, 0];
+    }
+
+    public function testDetectsWiringClassesThroughProjectBaseClass(): void
+    {
+        self::assertTrue($this->wiringReport('BaseProvider')['cycleGroups'][0]['wiringOnly']);
+
+        self::assertSame([
+            'ignored' => true,
+            'compositionRoots' => [],
+            'classCount' => 2,
+            'classes' => [
+                'Fixture\\Wiring\\BaseProvider\\Billing\\BillingServiceProvider',
+                'Fixture\\Wiring\\BaseProvider\\Support\\BaseServiceProvider',
+            ],
+            'ignoredClassDependencyCount' => 2,
+        ], $this->wiringReport('BaseProvider', ['--ignore-wiring' => true])['wiring']);
+    }
+
+    public function testDoesNotDetectWiringClassesByName(): void
+    {
+        $edges = $this->wiringReport('NameOnly')['cycleGroups'][0]['edges'];
+        self::assertSame([0, 0], array_column($edges, 'wiringCount'));
+
+        $tester = $this->analyzeWiring('NameOnly', ['--ignore-wiring' => true, '--fail-on-cycle' => true]);
+        self::assertSame(Command::FAILURE, $tester->getStatusCode());
+    }
+
+    /**
+     * @param array<string, bool|list<string>> $options
+     * @param list<string> $expectedRoots
+     */
+    #[DataProvider('vendorBaseProvider')]
+    public function testCompositionRootAcceptsBaseClassOutsideAnalysisScope(
+        array $options,
+        bool $wiringOnly,
+        int $expectedExitCode,
+        array $expectedRoots,
+    ): void {
+        $tester = $this->analyzeWiring('VendorBase', ['--format' => 'json', '--fail-on-cycle' => true, ...$options]);
+        $decoded = $this->decodeJson($tester->getDisplay());
+
+        self::assertSame($expectedExitCode, $tester->getStatusCode());
+        self::assertSame($wiringOnly, $decoded['cycleGroups'][0]['wiringOnly'] ?? false);
+        self::assertSame($expectedRoots, $decoded['wiring']['compositionRoots']);
+        self::assertStringNotContainsString('--composition-root', $tester->getErrorOutput());
+    }
+
+    /**
+     * @return iterable<string, array{array<string, bool|list<string>>, bool, int, list<string>}>
+     */
+    public static function vendorBaseProvider(): iterable
+    {
+        $root = ['--composition-root' => ['\\fixture\\vendor\\packageserviceprovider']];
+        $expectedRoots = ['fixture\\vendor\\packageserviceprovider'];
+
+        yield '指定なし' => [[], false, Command::FAILURE, []];
+        yield '--ignore-wiring だけ' => [['--ignore-wiring' => true], false, Command::FAILURE, []];
+        yield '--composition-root だけ' => [$root, true, Command::FAILURE, $expectedRoots];
+        yield '両方' => [['--ignore-wiring' => true, ...$root], false, Command::SUCCESS, $expectedRoots];
+    }
+
+    public function testIgnoreWiringFindsAnotherRepresentativePath(): void
+    {
+        $group = $this->wiringReport('Shortcut')['cycleGroups'][0];
+        self::assertSame(['A', 'B', 'C'], $this->shortNames($group['components']));
+        self::assertSame(['A', 'B', 'A'], $this->shortNames($group['representativePath']));
+        self::assertSame(['C'], $this->shortNames($group['omittedComponents']));
+        self::assertFalse($group['wiringOnly']);
+
+        $group = $this->wiringReport('Shortcut', ['--ignore-wiring' => true])['cycleGroups'][0];
+        self::assertSame(['A', 'B', 'C'], $this->shortNames($group['components']));
+        self::assertSame(['A', 'B', 'C', 'A'], $this->shortNames($group['representativePath']));
+        self::assertSame([], $group['omittedComponents']);
+        self::assertSame(
+            [['A', 'B'], ['B', 'C'], ['C', 'A']],
+            array_map(fn (array $edge): array => $this->shortNames([$edge['from'], $edge['to']]), $group['edges']),
+        );
+    }
+
+    public function testIgnoreWiringDetectsTheSmallerRemainingCycle(): void
+    {
+        self::assertSame(['A', 'B', 'C'], $this->shortNames($this->wiringReport('Residual')['cycles'][0]));
+
+        $tester = $this->analyzeWiring('Residual', ['--format' => 'json', '--ignore-wiring' => true, '--fail-on-cycle' => true]);
+        $decoded = $this->decodeJson($tester->getDisplay());
+        self::assertSame(Command::FAILURE, $tester->getStatusCode());
+        self::assertCount(1, $decoded['cycles']);
+        self::assertSame(['A', 'B'], $this->shortNames($decoded['cycles'][0]));
+    }
+
+    public function testIgnoreWiringKeepsCyclesWithoutWiringClasses(): void
+    {
+        $default = $this->decodeJson($this->analyze(self::CYCLIC_PROJECT, '3', ['--format' => 'json'])->getDisplay());
+        $tester = $this->analyze(
+            self::CYCLIC_PROJECT,
+            '3',
+            ['--format' => 'json', '--ignore-wiring' => true, '--fail-on-cycle' => true],
+        );
+        $decoded = $this->decodeJson($tester->getDisplay());
+
+        self::assertSame(Command::FAILURE, $tester->getStatusCode());
+        self::assertCount(2, $decoded['cycles']);
+        self::assertSame($default['cycleGroups'], $decoded['cycleGroups']);
+        self::assertSame(0, $decoded['wiring']['classCount']);
+        self::assertSame(0, $decoded['wiring']['ignoredClassDependencyCount']);
+    }
+
+    public function testFailOnCycleTellsWhenNoCycleRemainsWithoutWiringClasses(): void
+    {
+        $only = $this->analyzeWiring('Only', ['--fail-on-cycle' => true])->getErrorOutput();
+        self::assertStringEndsWith(
+            "\n    Without dependencies from wiring classes: no cycle remains among these components" . PHP_EOL,
+            $only,
+        );
+
+        $mixed = $this->analyzeWiring('Mixed', ['--fail-on-cycle' => true])->getErrorOutput();
+        self::assertStringContainsString('Representative shortest path', $mixed);
+        self::assertStringNotContainsString('wiring classes', $mixed);
+    }
+
+    #[DataProvider('thresholdWithIgnoreWiringProvider')]
+    public function testThresholdIsIndependentOfIgnoreWiring(
+        string $threshold,
+        bool $ignoreWiring,
+        int $expectedExitCode,
+        bool $distanceError,
+    ): void {
+        $tester = $this->analyzeWiring('Only', [
+            '--fail-on-cycle' => true,
+            '--threshold' => $threshold,
+            '--ignore-wiring' => $ignoreWiring,
+        ]);
+
+        self::assertSame($expectedExitCode, $tester->getStatusCode());
+        self::assertSame($distanceError, str_contains($tester->getErrorOutput(), 'D 値が閾値'));
+    }
+
+    /**
+     * Infra の D は 0.5。
+     *
+     * @return iterable<string, array{string, bool, int, bool}>
+     */
+    public static function thresholdWithIgnoreWiringProvider(): iterable
+    {
+        yield 'D と同じ値、除く' => ['0.5', true, Command::SUCCESS, false];
+        yield 'D と同じ値、除かない' => ['0.5', false, Command::FAILURE, false];
+        yield 'D より小さい値、除く' => ['0.4', true, Command::FAILURE, true];
+        yield 'D より小さい値、除かない' => ['0.4', false, Command::FAILURE, true];
+    }
+
+    #[DataProvider('invalidCompositionRootProvider')]
+    public function testInvalidCompositionRootExitsWithInputErrorCode(string $value): void
+    {
+        $tester = $this->analyzeWiring('Only', ['--composition-root' => [$value]]);
+
+        self::assertSame(Command::INVALID, $tester->getStatusCode());
+        self::assertSame('', $tester->getDisplay());
+        self::assertStringContainsString('--composition-root', $tester->getErrorOutput());
+        self::assertStringEndsWith(': ' . $value . PHP_EOL, $tester->getErrorOutput());
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function invalidCompositionRootProvider(): iterable
+    {
+        yield '空' => [''];
+        yield '\\ だけ' => ['\\'];
+        yield '空白だけ' => [' '];
+        yield '\\ で終わる' => ['App\\'];
+        yield '区切りが /' => ['App/Foo'];
+        yield '\\ が2つ続く' => ['App\\\\Foo'];
+        yield '数字で始まる' => ['1App\\Foo'];
+        yield '改行で終わる' => ["App\\Foo\n"];
+        yield 'タグ' => ['<info>x</info>'];
+        yield 'UTF-8 として不正なバイト' => ["Caf\xE9"];
+        yield '途中で切れた UTF-8' => ["App\\\xE8\xABProvider"];
+    }
+
+    #[DataProvider('validCompositionRootProvider')]
+    public function testAcceptsValidCompositionRoot(string $value): void
+    {
+        self::assertSame(
+            Command::SUCCESS,
+            $this->analyzeWiring('Only', ['--composition-root' => [$value]])->getStatusCode(),
+        );
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function validCompositionRootProvider(): iterable
+    {
+        yield '名前空間なし' => ['GlobalProvider'];
+        yield '先頭の \\' => ['\\App\\Foo'];
+        yield '数字と _' => ['App\\Foo_2'];
+        yield '日本語' => ['App\\請求Provider'];
+    }
+
+    public function testChecksEveryCompositionRoot(): void
+    {
+        $tester = $this->analyzeWiring('Only', ['--composition-root' => ['App\\Foo', 'App/Foo']]);
+
+        self::assertSame(Command::INVALID, $tester->getStatusCode());
+        self::assertStringEndsWith(': App/Foo' . PHP_EOL, $tester->getErrorOutput());
+    }
+
+    public function testRejectsInvalidCompositionRootBeforeApplyingMemoryLimit(): void
+    {
+        $tester = $this->analyzeFromMemoryLimit('1G', ['--composition-root' => ['App/Foo'], '--memory-limit' => 'abc']);
+
+        self::assertSame(Command::INVALID, $tester->getStatusCode());
+        self::assertStringContainsString('--composition-root', $tester->getErrorOutput());
+        self::assertStringNotContainsString('--memory-limit', $tester->getErrorOutput());
+        self::assertSame('1G', ini_get('memory_limit'));
+    }
+
+    public function testMergesCompositionRootsIgnoringLetterCase(): void
+    {
+        $decoded = $this->wiringReport('Only', ['--composition-root' => ['App\\X', '\\app\\x']]);
+
+        self::assertSame(['App\\X'], $decoded['wiring']['compositionRoots']);
+    }
+
+    public function testReportsEachUnmatchedCompositionRoot(): void
+    {
+        $tester = $this->analyzeWiring('Only', [
+            '--format' => 'json',
+            '--composition-root' => ['No\\Such', 'Illuminate\\Support\\ServiceProvider', 'App\\Missing'],
+        ]);
+
+        self::assertSame(
+            '--composition-root に当たる型が見つかりませんでした: No\\Such' . PHP_EOL
+            . '--composition-root に当たる型が見つかりませんでした: App\\Missing' . PHP_EOL,
+            $tester->getErrorOutput(),
+        );
+        self::assertSame(1, $this->decodeJson($tester->getDisplay())['wiring']['classCount']);
+    }
+
+    public function testReportsUnmatchedCompositionRootOnceForDifferentLetterCases(): void
+    {
+        $tester = $this->analyzeWiring('Only', ['--composition-root' => ['No\\Such', 'no\\such']]);
+
+        self::assertSame(
+            '--composition-root に当たる型が見つかりませんでした: No\\Such' . PHP_EOL,
+            $tester->getErrorOutput(),
+        );
+    }
+
+    public function testUnmatchedCompositionRootDoesNotChangeTheExitCode(): void
+    {
+        $options = ['--composition-root' => ['No\\Such']];
+
+        self::assertSame(Command::SUCCESS, $this->analyzeWiring('Only', $options)->getStatusCode());
+        self::assertSame(
+            Command::FAILURE,
+            $this->analyzeWiring('Only', [...$options, '--fail-on-cycle' => true])->getStatusCode(),
+        );
+    }
+
+    public function testCycleBaselineRemembersIgnoreWiring(): void
+    {
+        $ignoring = $this->generateWiringBaseline('Only', ['--ignore-wiring' => true]);
+        $contents = (string) file_get_contents($ignoring);
+        self::assertStringContainsString('"ignoreWiring": true', $contents);
+        self::assertStringNotContainsString('compositionRoots', $contents);
+        self::assertSame(
+            Command::SUCCESS,
+            $this->analyzeWiring('Only', ['--ignore-wiring' => true, '--cycle-baseline' => $ignoring])->getStatusCode(),
+        );
+
+        $default = $this->generateWiringBaseline('Only');
+        foreach ([[$ignoring, false], [$default, true]] as [$baseline, $ignoreWiring]) {
+            $tester = $this->analyzeWiring('Only', ['--ignore-wiring' => $ignoreWiring, '--cycle-baseline' => $baseline]);
+
+            self::assertSame(Command::INVALID, $tester->getStatusCode());
+            self::assertSame(
+                '循環ベースラインの --ignore-wiring の設定が一致しません。' . PHP_EOL,
+                $tester->getErrorOutput(),
+            );
+        }
+    }
+
+    public function testCycleBaselineKeepsTheCyclesFoundWithoutWiringClasses(): void
+    {
+        $baselinePath = $this->generateWiringBaseline('Residual', ['--ignore-wiring' => true]);
+        /** @var array{cycles: list<list<string>>} $baseline */
+        $baseline = json_decode((string) file_get_contents($baselinePath), true, flags: JSON_THROW_ON_ERROR);
+        self::assertSame([['Fixture\\Wiring\\Residual\\A', 'Fixture\\Wiring\\Residual\\B']], $baseline['cycles']);
+
+        $tester = $this->analyzeWiring('Residual', [
+            '--format' => 'json',
+            '--ignore-wiring' => true,
+            '--fail-on-cycle' => true,
+            '--cycle-baseline' => $baselinePath,
+        ]);
+        self::assertSame(Command::SUCCESS, $tester->getStatusCode());
+        self::assertSame(
+            ['hasChanges' => false, 'newCycles' => [], 'resolvedCycles' => []],
+            $this->decodeJson($tester->getDisplay())['cycleBaselineComparison'],
+        );
+    }
+
+    public function testCycleBaselineReportsOnlyTheCyclesFoundWithoutWiringClasses(): void
+    {
+        $baselinePath = $this->temporaryFile();
+        file_put_contents($baselinePath, <<<'JSON'
+            {
+                "schemaVersion": 1,
+                "namespaceDepth": 4,
+                "docblockEnabled": true,
+                "excludePatterns": [],
+                "ignoreWiring": true,
+                "cycles": []
+            }
+            JSON);
+
+        $tester = $this->analyzeWiring('Residual', [
+            '--format' => 'json',
+            '--ignore-wiring' => true,
+            '--fail-on-cycle' => true,
+            '--cycle-baseline' => $baselinePath,
+        ]);
+
+        self::assertSame(Command::FAILURE, $tester->getStatusCode());
+        self::assertSame([
+            'hasChanges' => true,
+            'newCycles' => [['Fixture\\Wiring\\Residual\\A', 'Fixture\\Wiring\\Residual\\B']],
+            'resolvedCycles' => [],
+        ], $this->decodeJson($tester->getDisplay())['cycleBaselineComparison']);
+    }
+
+    /**
+     * @param array<string, bool|list<string>> $options
+     */
+    #[DataProvider('baselineCompositionRootsProvider')]
+    public function testCycleBaselineRemembersCompositionRoots(array $options, int $expectedExitCode, string $expectedError): void
+    {
+        $baselinePath = $this->generateWiringBaseline('VendorBase', [
+            '--ignore-wiring' => true,
+            '--composition-root' => ['Fixture\\Vendor\\PackageServiceProvider'],
+        ]);
+
+        $tester = $this->analyzeWiring('VendorBase', [...$options, '--cycle-baseline' => $baselinePath]);
+
+        self::assertSame($expectedExitCode, $tester->getStatusCode());
+        self::assertSame($expectedError, $tester->getErrorOutput());
+    }
+
+    /**
+     * @return iterable<string, array{array<string, bool|list<string>>, int, string}>
+     */
+    public static function baselineCompositionRootsProvider(): iterable
+    {
+        $ignoring = ['--ignore-wiring' => true];
+        $root = 'Fixture\\Vendor\\PackageServiceProvider';
+        $provider = 'Fixture\\Wiring\\VendorBase\\Billing\\BillingServiceProvider';
+        $rootsError = '循環ベースラインの --composition-root の指定が一致しません。' . PHP_EOL;
+
+        yield '同じ指定' => [[...$ignoring, '--composition-root' => [$root]], Command::SUCCESS, ''];
+        yield '先頭の \\ と小文字' => [
+            [...$ignoring, '--composition-root' => ['\\fixture\\vendor\\packageserviceprovider']],
+            Command::SUCCESS,
+            '',
+        ];
+        yield '指定なし' => [$ignoring, Command::INVALID, $rootsError];
+        yield '別の値' => [[...$ignoring, '--composition-root' => [$provider]], Command::INVALID, $rootsError];
+        yield '1つ多い' => [[...$ignoring, '--composition-root' => [$root, $provider]], Command::INVALID, $rootsError];
+        yield '2つのオプションなし' => [
+            [],
+            Command::INVALID,
+            '循環ベースラインの --ignore-wiring の設定が一致しません。' . PHP_EOL,
+        ];
+    }
+
+    public function testCycleBaselineIgnoresCompositionRootsUnlessIgnoringWiring(): void
+    {
+        $options = ['--composition-root' => ['Fixture\\Vendor\\PackageServiceProvider']];
+        $baselinePath = $this->generateWiringBaseline('VendorBase');
+
+        $tester = $this->analyzeWiring('VendorBase', [
+            ...$options,
+            '--fail-on-cycle' => true,
+            '--cycle-baseline' => $baselinePath,
+        ]);
+        self::assertSame(Command::SUCCESS, $tester->getStatusCode());
+        self::assertStringContainsString('New cycles: 0', $tester->getDisplay());
+
+        self::assertFileEquals($baselinePath, $this->generateWiringBaseline('VendorBase', $options));
+    }
+
+    public function testIgnoreWiringKeepsEveryEdgeInPlantUml(): void
+    {
+        foreach (['Only' => [2, 2, 0], 'Shortcut' => [4, 2, 3]] as $fixture => [$edges, $defaultRed, $ignoringRed]) {
+            $default = $this->analyzeWiring($fixture, ['--format' => 'plantuml'])->getDisplay();
+            $ignoring = $this->analyzeWiring($fixture, ['--format' => 'plantuml', '--ignore-wiring' => true])->getDisplay();
+
+            self::assertSame($edges, preg_match_all('/^C\d+ .*-> C\d+$/m', $default));
+            self::assertSame($edges, preg_match_all('/^C\d+ .*-> C\d+$/m', $ignoring));
+            self::assertSame($defaultRed, substr_count($default, '-[#red'));
+            self::assertSame($ignoringRed, substr_count($ignoring, '-[#red'));
+        }
+    }
+
+    public function testIgnoreWiringMarksOnlyRemainingCyclesInMermaid(): void
+    {
+        foreach (['Only' => [2, 0], 'Residual' => [3, 2]] as $fixture => [$default, $ignoring]) {
+            $options = ['--format' => 'mermaid'];
+
+            self::assertSame($default, substr_count($this->analyzeWiring($fixture, $options)->getDisplay(), '[cycle]'));
+            self::assertSame($ignoring, substr_count(
+                $this->analyzeWiring($fixture, [...$options, '--ignore-wiring' => true])->getDisplay(),
+                '[cycle]',
+            ));
+        }
+    }
+
+    #[DataProvider('diagramFormatProvider')]
+    public function testDiagramFormatsReportIgnoredWiringToStderr(string $format): void
+    {
+        $projects = [[self::WIRING_PROJECT . '/Only', '4', 1], [self::CYCLIC_PROJECT, '3', 0]];
+        foreach ($projects as [$path, $depth, $ignoredCount]) {
+            $ignoring = $this->analyze($path, $depth, ['--format' => $format, '--ignore-wiring' => true]);
+            self::assertSame(Command::SUCCESS, $ignoring->getStatusCode());
+            self::assertSame($this->ignoredWiringNotice($ignoredCount), $ignoring->getErrorOutput());
+            self::assertStringNotContainsString('--ignore-wiring', $ignoring->getDisplay());
+
+            $default = $this->analyze($path, $depth, ['--format' => $format]);
+            self::assertSame('', $default->getErrorOutput());
+        }
+    }
+
+    #[DataProvider('diagramFormatProvider')]
+    public function testDiagramFormatsReportIgnoredWiringWhenWritingToFile(string $format): void
+    {
+        $outputPath = $this->temporaryFile();
+
+        $tester = $this->analyze(self::WEIGHTED_CYCLE_PROJECT, '3', [
+            '--format' => $format,
+            '--composition-root' => ['Fixture\\WeightedCycle\\A\\A1'],
+            '--ignore-wiring' => true,
+            '--output' => $outputPath,
+        ]);
+
+        self::assertSame(Command::SUCCESS, $tester->getStatusCode());
+        self::assertSame($this->ignoredWiringNotice(3), $tester->getErrorOutput());
+        self::assertSame('', $tester->getDisplay());
+        $diagram = (string) file_get_contents($outputPath);
+        self::assertStringContainsString('WeightedCycle', $diagram);
+        self::assertStringNotContainsString('--ignore-wiring', $diagram);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function diagramFormatProvider(): iterable
+    {
+        yield 'mermaid' => ['mermaid'];
+        yield 'plantuml' => ['plantuml'];
+    }
+
+    #[DataProvider('reportFormatProvider')]
+    public function testReportFormatsDoNotReportIgnoredWiringToStderr(string $format): void
+    {
+        $tester = $this->analyzeWiring('Only', ['--format' => $format, '--ignore-wiring' => true]);
+
+        self::assertSame('', $tester->getErrorOutput());
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function reportFormatProvider(): iterable
+    {
+        foreach (['text', 'json', 'markdown', 'html', 'portal'] as $format) {
+            yield $format => [$format];
+        }
+    }
+
+    public function testTextShowsWiringCountsInCycles(): void
+    {
+        $only = $this->analyzeWiring('Only')->getDisplay();
+        self::assertStringContainsString(
+            "\n    Without dependencies from wiring classes: no cycle remains among these components\n"
+            . "    Edges in this cycle (2):\n"
+            . "      Fixture\\Wiring\\Only\\Billing -> Fixture\\Wiring\\Only\\Infra: 1 class dependency (1 in the opposite direction), 1 from wiring classes\n"
+            . "      Fixture\\Wiring\\Only\\Infra -> Fixture\\Wiring\\Only\\Billing: 1 class dependency (1 in the opposite direction)\n",
+            $only,
+        );
+        self::assertStringNotContainsString('Cycle detection:', $only);
+
+        $mixed = $this->analyzeWiring('Mixed')->getDisplay();
+        self::assertStringContainsString(
+            "\n    Without dependencies from wiring classes: a cycle remains among these components\n",
+            $mixed,
+        );
+        self::assertStringContainsString(
+            "\n      Fixture\\Wiring\\Mixed\\Billing -> Fixture\\Wiring\\Mixed\\Infra: 2 class dependencies (1 in the opposite direction), 1 from wiring classes\n",
+            $mixed,
+        );
+    }
+
+    public function testTextShowsIgnoredWiringAfterFileCounts(): void
+    {
+        $output = $this->analyzeWiring('BaseProvider', ['--ignore-wiring' => true])->getDisplay();
+        self::assertMatchesRegularExpression(
+            '/^Files: .*\nCycle detection: ignored 2 class dependencies from 2 wiring classes \(--ignore-wiring\)\n\n/m',
+            $output,
+        );
+
+        self::assertStringContainsString(
+            "\nCycle detection: ignored 1 class dependency from 1 wiring class (--ignore-wiring)\n",
+            $this->analyzeWiring('Only', ['--ignore-wiring' => true])->getDisplay(),
+        );
+        self::assertStringContainsString(
+            "\nCycle detection: ignored 0 class dependencies from 0 wiring classes (--ignore-wiring)\n",
+            $this->analyze(self::CYCLIC_PROJECT, '3', ['--ignore-wiring' => true])->getDisplay(),
+        );
+    }
+
+    public function testMarkdownShowsWiringCountsInCycles(): void
+    {
+        $only = $this->analyzeWiring('Only', ['--format' => 'markdown'])->getDisplay();
+        self::assertStringContainsString(
+            'are listed below. 1 of them has no cycle left without dependencies from wiring classes.' . "\n",
+            $only,
+        );
+        self::assertStringContainsString(
+            "\n- Without dependencies from wiring classes no cycle remains among these components\n",
+            $only,
+        );
+        self::assertStringContainsString(
+            "\n| From | To | Class dependencies | Opposite direction | In representative path | From wiring classes |\n"
+            . "|---|---|---:|---:|---|---:|\n"
+            . "| `Fixture\\Wiring\\Only\\Billing` | `Fixture\\Wiring\\Only\\Infra` | 1 | 1 | yes | 1 |\n"
+            . "| `Fixture\\Wiring\\Only\\Infra` | `Fixture\\Wiring\\Only\\Billing` | 1 | 1 | yes | 0 |\n",
+            $only,
+        );
+        self::assertStringEndsWith("\n" . self::MARKDOWN_WIRING_NOTE . PHP_EOL, $only);
+
+        $mixed = $this->analyzeWiring('Mixed', ['--format' => 'markdown'])->getDisplay();
+        self::assertStringContainsString(
+            "\n- Without dependencies from wiring classes a cycle remains among these components\n",
+            $mixed,
+        );
+        self::assertStringNotContainsString('no cycle left', $mixed);
+    }
+
+    public function testMarkdownShowsIgnoredWiringWithoutCycles(): void
+    {
+        $base = $this->analyzeWiring('BaseProvider', ['--format' => 'markdown', '--ignore-wiring' => true])->getDisplay();
+        self::assertStringNotContainsString('## Circular Dependencies', $base);
+        self::assertStringContainsString(
+            "\n- Cycle detection ignored 2 class dependencies from 2 wiring classes (--ignore-wiring)\n",
+            $base,
+        );
+        self::assertStringContainsString(self::MARKDOWN_WIRING_NOTE, $base);
+
+        self::assertStringContainsString(
+            "\n- Cycle detection ignored 1 class dependency from 1 wiring class (--ignore-wiring)\n",
+            $this->analyzeWiring('Only', ['--format' => 'markdown', '--ignore-wiring' => true])->getDisplay(),
+        );
+    }
+
+    public function testMarkdownShowsCompositionRootsSeparatelyFromIgnoredWiring(): void
+    {
+        $root = 'Fixture\\App\\Infra\\UserRepository';
+
+        $roots = $this->analyze(self::SIMPLE_PROJECT, '3', ['--format' => 'markdown', '--composition-root' => [$root]])->getDisplay();
+        self::assertStringContainsString("\n- Composition roots `" . $root . "`\n", $roots);
+        self::assertStringContainsString(self::MARKDOWN_WIRING_NOTE, $roots);
+        self::assertStringNotContainsString('Cycle detection ignored', $roots);
+
+        $ignoring = $this->analyze(self::SIMPLE_PROJECT, '3', ['--format' => 'markdown', '--ignore-wiring' => true])->getDisplay();
+        self::assertStringContainsString('Cycle detection ignored', $ignoring);
+        self::assertStringNotContainsString('- Composition roots', $ignoring);
+    }
+
+    public function testMarkdownKeepsWholeDependenciesOutsideTheCycleSection(): void
+    {
+        $default = $this->analyzeWiring('Only', ['--format' => 'markdown'])->getDisplay();
+        $ignoring = $this->analyzeWiring('Only', ['--format' => 'markdown', '--ignore-wiring' => true])->getDisplay();
+
+        self::assertStringContainsString("\n| Component dependencies | 2 |\n", $default);
+        self::assertStringContainsString("\n| Component dependencies | 2 |\n", $ignoring);
+        self::assertSame(
+            $this->between($default, '## Dependency Hotspots', '## Dependencies outside analysis scope'),
+            $this->between($ignoring, '## Dependency Hotspots', '## Dependencies outside analysis scope'),
+        );
+    }
+
+    public function testPortalShowsWiringInCycles(): void
+    {
+        $none = '<p class="cycle-wiring" data-i18n="cycleWithoutWiringNone">Without dependencies from wiring classes, no cycle remains among these components.</p>';
+        $remains = '<p class="cycle-wiring" data-i18n="cycleWithoutWiringRemains">Without dependencies from wiring classes, a cycle remains among these components.</p>';
+        $column = '<th data-i18n="edgeWiring">From wiring classes</th>';
+
+        $only = $this->portalPanel($this->analyzeWiring('Only', ['--format' => 'portal'])->getDisplay(), 'panel-cycles');
+        self::assertStringContainsString($column, $only);
+        self::assertStringContainsString($none, $only);
+        self::assertStringNotContainsString($remains, $only);
+        self::assertStringContainsString(self::HTML_WIRING_HELP, $only);
+        self::assertStringContainsString(
+            '<td>Fixture\\Wiring\\Only\\Billing</td><td>Fixture\\Wiring\\Only\\Infra</td><td>1</td><td>1</td>'
+            . '<td><span data-i18n="edgeInRepresentativePathYes">yes</span></td><td>1</td>',
+            $only,
+        );
+
+        $mixed = $this->portalPanel($this->analyzeWiring('Mixed', ['--format' => 'portal'])->getDisplay(), 'panel-cycles');
+        self::assertStringContainsString($column, $mixed);
+        self::assertStringContainsString($remains, $mixed);
+        self::assertStringNotContainsString($none, $mixed);
+
+        $cyclic = $this->portalPanel($this->analyze(self::CYCLIC_PROJECT, '3', ['--format' => 'portal'])->getDisplay(), 'panel-cycles');
+        self::assertStringContainsString('data-i18n="edgesInCycle"', $cyclic);
+        self::assertStringNotContainsStringIgnoringCase('wiring', $cyclic);
+    }
+
+    public function testPortalShowsIgnoredWiringWithoutCycles(): void
+    {
+        $default = $this->analyzeWiring('Only', ['--format' => 'portal'])->getDisplay();
+        $ignoring = $this->analyzeWiring('Only', ['--format' => 'portal', '--ignore-wiring' => true])->getDisplay();
+
+        self::assertStringContainsString('data-i18n="noCyclesFound"', $this->portalPanel($ignoring, 'panel-cycles'));
+        foreach (['panel-cycles', 'panel-overview'] as $panel) {
+            self::assertStringContainsString($this->portalWiringNotice(1), $this->portalPanel($ignoring, $panel));
+            self::assertStringNotContainsString('wiringIgnoredNotice', $this->portalPanel($default, $panel));
+        }
+        foreach ([$default, $ignoring] as $portal) {
+            self::assertSame(4, substr_count($this->between($portal, '<dl class="stat-grid summary">', '</dl>'), '<dt'));
+            self::assertStringContainsString('"flowchart":{"edgeCount":2,', $portal);
+        }
+    }
+
+    /**
+     * @param list<string> $compositionRoots
+     */
+    #[DataProvider('portalIgnoredWiringProvider')]
+    public function testPortalShowsIgnoredClassDependencyCount(
+        string $path,
+        string $depth,
+        array $compositionRoots,
+        int $ignoredCount,
+        int $cycleCount,
+    ): void {
+        $portal = $this->analyze($path, $depth, [
+            '--format' => 'portal',
+            '--ignore-wiring' => true,
+            '--composition-root' => $compositionRoots,
+        ])->getDisplay();
+
+        foreach (['panel-cycles', 'panel-overview'] as $panel) {
+            self::assertStringContainsString($this->portalWiringNotice($ignoredCount), $this->portalPanel($portal, $panel));
+        }
+        self::assertSame(
+            $cycleCount,
+            substr_count($this->portalPanel($portal, 'panel-cycles'), '<details class="cycle-group"'),
+        );
+    }
+
+    /**
+     * @return iterable<string, array{string, string, list<string>, int, int}>
+     */
+    public static function portalIgnoredWiringProvider(): iterable
+    {
+        yield 'CyclicProject' => [self::CYCLIC_PROJECT, '3', [], 0, 2];
+        yield 'WeightedCycleProject' => [self::WEIGHTED_CYCLE_PROJECT, '3', ['Fixture\\WeightedCycle\\A\\A1'], 3, 0];
+        yield 'Mixed' => [self::WIRING_PROJECT . '/Mixed', '4', [], 1, 1];
+    }
+
+    public function testPortalExplainsCompositionRootsWithoutCycles(): void
+    {
+        $cycles = $this->portalPanel($this->analyze(self::SIMPLE_PROJECT, '3', [
+            '--format' => 'portal',
+            '--composition-root' => ['Fixture\\App\\Infra\\UserRepository'],
+        ])->getDisplay(), 'panel-cycles');
+
+        self::assertStringContainsString('data-i18n="noCyclesFound"', $cycles);
+        self::assertStringContainsString(self::HTML_WIRING_HELP, $cycles);
+        self::assertStringNotContainsString('wiringIgnoredNotice', $cycles);
+    }
+
+    public function testHtmlPlacesWiringNoticeOutsideTheCyclePanel(): void
+    {
+        $html = $this->analyzeWiring('Only', ['--format' => 'html', '--ignore-wiring' => true])->getDisplay();
+
+        self::assertSame(1, substr_count($html, 'id="wiring-notice"'));
+        $wiringPanel = $this->between($html, '<div id="wiring-panel"', '<section id="cycle-panel"');
+        self::assertStringContainsString('id="wiring-notice"', $wiringPanel);
+        self::assertStringContainsString('data-i18n="wiringHelp"', $wiringPanel);
+        self::assertStringNotContainsString('wiring-notice', $this->between($html, '<section id="cycle-panel"', '</section>'));
+        self::assertSame(2, substr_count($html, '<script'));
+    }
+
+    /**
+     * @param array<string, bool|string|list<string>> $options
+     * @param list<array{bool, array<string, int>}> $cycles [wiringOnly, 依存ごとの wiringCount]
+     * @param JsonReport['wiring'] $wiring
+     */
+    #[DataProvider('htmlWiringProvider')]
+    public function testHtmlEmbedsWiring(string $path, string $depth, array $options, array $cycles, array $wiring): void
+    {
+        $payload = $this->htmlPayload($this->analyze($path, $depth, ['--format' => 'html', ...$options])->getDisplay());
+
+        $actual = [];
+        foreach ($payload['cycles'] as $cycle) {
+            $counts = [];
+            foreach ($cycle['edges'] as $edge) {
+                $counts[implode('>', $this->shortNames([$edge['from'], $edge['to']]))] = $edge['wiringCount'];
+            }
+            ksort($counts);
+            $actual[] = [$cycle['wiringOnly'], $counts];
+        }
+        self::assertSame($cycles, $actual);
+        self::assertSame($wiring, $payload['wiring']);
+    }
+
+    /**
+     * @return iterable<string, array{string, string, array<string, bool|string|list<string>>, list<array{bool, array<string, int>}>, JsonReport['wiring']}>
+     */
+    public static function htmlWiringProvider(): iterable
+    {
+        $only = ['Fixture\\Wiring\\Only\\Billing\\BillingServiceProvider'];
+        $mixed = ['Fixture\\Wiring\\Mixed\\Billing\\BillingServiceProvider'];
+        $ignoring = ['--ignore-wiring' => true];
+        $cyclicCycles = [
+            [false, ['A>B' => 0, 'B>A' => 0]],
+            [false, ['C>D' => 0, 'D>E' => 0, 'E>C' => 0]],
+        ];
+        $a1 = 'Fixture\\WeightedCycle\\A\\A1';
+        $repository = 'Fixture\\App\\Infra\\UserRepository';
+
+        yield 'Only' => [
+            self::WIRING_PROJECT . '/Only',
+            '4',
+            [],
+            [[true, ['Billing>Infra' => 1, 'Infra>Billing' => 0]]],
+            self::wiringValues(false, [], 1, $only, 0),
+        ];
+        yield 'Only、除く' => [
+            self::WIRING_PROJECT . '/Only',
+            '4',
+            $ignoring,
+            [],
+            self::wiringValues(true, [], 1, $only, 1),
+        ];
+        yield 'Mixed' => [
+            self::WIRING_PROJECT . '/Mixed',
+            '4',
+            [],
+            [[false, ['Billing>Infra' => 1, 'Infra>Billing' => 0]]],
+            self::wiringValues(false, [], 1, $mixed, 0),
+        ];
+        yield 'Mixed、除く' => [
+            self::WIRING_PROJECT . '/Mixed',
+            '4',
+            $ignoring,
+            [[false, ['Billing>Infra' => 0, 'Infra>Billing' => 0]]],
+            self::wiringValues(true, [], 1, $mixed, 1),
+        ];
+        yield 'CyclicProject' => [self::CYCLIC_PROJECT, '3', [], $cyclicCycles, self::wiringValues(false, [], 0, [], 0)];
+        yield 'CyclicProject、除く' => [
+            self::CYCLIC_PROJECT,
+            '3',
+            $ignoring,
+            $cyclicCycles,
+            self::wiringValues(true, [], 0, [], 0),
+        ];
+        yield 'WeightedCycleProject、A1 を除く' => [
+            self::WEIGHTED_CYCLE_PROJECT,
+            '3',
+            [...$ignoring, '--composition-root' => [$a1]],
+            [],
+            self::wiringValues(true, [$a1], 1, [$a1], 3),
+        ];
+        yield 'SimpleProject、名指しだけ' => [
+            self::SIMPLE_PROJECT,
+            '3',
+            ['--composition-root' => [$repository]],
+            [],
+            self::wiringValues(false, [$repository], 1, [$repository], 0),
+        ];
+    }
+
+    /**
+     * @param list<string> $compositionRoots
+     * @param list<string> $classes
+     * @return JsonReport['wiring']
+     */
+    private static function wiringValues(
+        bool $ignored,
+        array $compositionRoots,
+        int $classCount,
+        array $classes,
+        int $ignoredClassDependencyCount,
+    ): array {
+        return [
+            'ignored' => $ignored,
+            'compositionRoots' => $compositionRoots,
+            'classCount' => $classCount,
+            'classes' => $classes,
+            'ignoredClassDependencyCount' => $ignoredClassDependencyCount,
+        ];
+    }
+
+    #[DataProvider('wiringMessageProvider')]
+    public function testHtmlAndPortalHaveWiringMessagesInBothLanguages(string $key, string $en, string $ja): void
+    {
+        $portal = $this->render(['--format' => 'portal']);
+
+        foreach ([$this->render(['--format' => 'html']), $this->removeBetween($portal, 'srcdoc="', '"')] as $document) {
+            $dictionary = $this->between($document, "\n      const messages = {\n", "\n      };\n");
+            $blocks = explode("\n        ja: {\n", $dictionary);
+
+            self::assertCount(2, $blocks);
+            self::assertStringContainsString(sprintf("\n          %s: '%s',\n", $key, $en), $blocks[0]);
+            self::assertStringContainsString(sprintf("\n          %s: '%s',\n", $key, $ja), $blocks[1]);
+        }
+    }
+
+    /**
+     * @return iterable<string, array{string, string, string}>
+     */
+    public static function wiringMessageProvider(): iterable
+    {
+        yield 'edgeWiring' => ['edgeWiring', 'From wiring classes', 'DIコンテナへの登録を担うクラスから'];
+        yield 'edgesOmittedWiring' => [
+            'edgesOmittedWiring',
+            'Class dependencies from wiring classes in the omitted edges',
+            '省略した依存のうち、DIコンテナへの登録を担うクラスからのクラス依存',
+        ];
+        yield 'cycleWithoutWiringNone' => [
+            'cycleWithoutWiringNone',
+            'Without dependencies from wiring classes, no cycle remains among these components.',
+            'DIコンテナへの登録を担うクラスからの依存を除くと、これらのコンポーネントの間に循環は残りません。',
+        ];
+        yield 'cycleWithoutWiringRemains' => [
+            'cycleWithoutWiringRemains',
+            'Without dependencies from wiring classes, a cycle remains among these components.',
+            'DIコンテナへの登録を担うクラスからの依存を除いても、これらのコンポーネントの間に循環が残ります。',
+        ];
+        yield 'wiringIgnoredNotice' => [
+            'wiringIgnoredNotice',
+            'Cycle detection ignored class dependencies from wiring classes (--ignore-wiring). Ignored class dependencies',
+            '循環の検出から、DIコンテナへの登録を担うクラスからの依存を除いています（--ignore-wiring）。除いたクラス依存',
+        ];
+        yield 'wiringHelp' => [
+            'wiringHelp',
+            'A wiring class registers implementations in a DI container. psap detects one by a known base class such as a Laravel ServiceProvider, or by --composition-root. This is a label, not a judgement of the dependency.',
+            'DIコンテナへの登録を担うクラスとは、「このインターフェイスの中身はこのクラス」とDIコンテナに登録するクラスです。LaravelのServiceProviderなど既知の基底クラスの継承か、--composition-rootの指定で見分けます。ラベルであり、依存の良し悪しは示しません。',
+        ];
+    }
+
+    private function portalPanel(string $portal, string $id): string
+    {
+        return $this->between($portal, 'id="' . $id . '"', '</section>');
+    }
+
+    private function portalWiringNotice(int $ignoredCount): string
+    {
+        return '<span data-i18n="wiringIgnoredNotice">Cycle detection ignored class dependencies from wiring classes (--ignore-wiring).'
+            . ' Ignored class dependencies</span> ' . $ignoredCount . '</p>';
+    }
+
+    private function ignoredWiringNotice(int $ignoredCount): string
+    {
+        return sprintf(
+            '循環の検出から、DIコンテナへの登録を担うクラスからの依存を除いています（--ignore-wiring）。除いたクラス依存: %d' . PHP_EOL,
+            $ignoredCount,
+        );
+    }
+
+    /**
+     * WiringProject の下の $fixture を解析する。
+     *
+     * @param array<string, bool|string|list<string>> $options
+     */
+    private function analyzeWiring(
+        string $fixture,
+        array $options = [],
+        int $verbosity = OutputInterface::VERBOSITY_NORMAL,
+    ): CommandTester {
+        return $this->analyze(self::WIRING_PROJECT . '/' . $fixture, '4', $options, $verbosity);
+    }
+
+    /**
+     * @param array<string, bool|string|list<string>> $options
+     * @return JsonReport
+     */
+    private function wiringReport(string $fixture, array $options = []): array
+    {
+        return $this->decodeJson($this->analyzeWiring($fixture, ['--format' => 'json', ...$options])->getDisplay());
+    }
+
+    /**
+     * 標準エラーを分けて解析する。
+     *
+     * @param array<string, bool|string|list<string>> $options
+     */
+    private function analyze(
+        string $path,
+        string $depth,
+        array $options = [],
+        int $verbosity = OutputInterface::VERBOSITY_NORMAL,
+    ): CommandTester {
+        $tester = $this->commandTester();
+        $tester->execute(
+            ['paths' => [$path], '--depth' => $depth, ...$options],
+            ['verbosity' => $verbosity, 'capture_stderr_separately' => true],
+        );
+
+        return $tester;
+    }
+
+    /**
+     * @param array<string, bool|string|list<string>> $options
+     * @return string 作ったベースラインファイルのパス
+     */
+    private function generateWiringBaseline(string $fixture, array $options = []): string
+    {
+        $baselinePath = $this->temporaryFile();
+        $tester = $this->analyzeWiring($fixture, [...$options, '--generate-cycle-baseline' => $baselinePath]);
+        self::assertSame(Command::SUCCESS, $tester->getStatusCode());
+
+        return $baselinePath;
+    }
+
+    private function temporaryFile(): string
+    {
+        $path = $this->temporaryBaselinePath();
+        $this->temporaryFiles[] = $path;
+
+        return $path;
+    }
+
+    /**
+     * 1つ目の循環の中の依存を、コンポーネント名の最後の部分で探す。
+     *
+     * @param JsonReport $decoded
+     * @return array{from: string, to: string, classDependencyCount: int, reverseCount: int, inRepresentativePath: bool, wiringCount: int}
+     */
+    private function cycleEdge(array $decoded, string $from, string $to): array
+    {
+        self::assertNotEmpty($decoded['cycleGroups']);
+        foreach ($decoded['cycleGroups'][0]['edges'] as $edge) {
+            if ($this->shortNames([$edge['from'], $edge['to']]) === [$from, $to]) {
+                return $edge;
+            }
+        }
+
+        self::fail(sprintf('循環の中に依存 %s -> %s が見つかりませんでした', $from, $to));
+    }
+
+    /**
+     * @param list<string> $components
+     * @return list<string> コンポーネント名の最後の部分
+     */
+    private function shortNames(array $components): array
+    {
+        return array_map(
+            static fn (string $component): string => substr((string) strrchr($component, '\\'), 1),
+            $components,
+        );
+    }
+
+    /**
+     * $start から $end の前までを切り出す。
+     */
+    private function between(string $subject, string $start, string $end): string
+    {
+        $from = strpos($subject, $start);
+        self::assertNotFalse($from, sprintf('Marker "%s" was not found.', $start));
+        $to = strpos($subject, $end, $from);
+        self::assertNotFalse($to, sprintf('Marker "%s" was not found.', $end));
+
+        return substr($subject, $from, $to - $from);
+    }
+
     /**
      * memory_limit を $startLimit にそろえてから解析する。
      *
-     * @param array<string, string> $options
+     * @param array<string, string|list<string>> $options
      */
     private function analyzeFromMemoryLimit(string $startLimit, array $options, string $path = self::SIMPLE_PROJECT): CommandTester
     {
@@ -1250,7 +2431,7 @@ final class AnalyzeCommandTest extends TestCase
     /**
      * html レポートに埋め込まれた JSON payload を取り出す。
      *
-     * @return array{outOfScopeDependencies: JsonReport['outOfScopeDependencies']}
+     * @return array{outOfScopeDependencies: JsonReport['outOfScopeDependencies'], cycles: list<CycleGroup>, wiring: JsonReport['wiring']}
      */
     private function htmlPayload(string $output): array
     {
@@ -1263,7 +2444,7 @@ final class AnalyzeCommandTest extends TestCase
             self::fail('html レポートの埋め込み JSON payload が見つかりませんでした。');
         }
 
-        /** @var array{outOfScopeDependencies: JsonReport['outOfScopeDependencies']} $payload */
+        /** @var array{outOfScopeDependencies: JsonReport['outOfScopeDependencies'], cycles: list<CycleGroup>, wiring: JsonReport['wiring']} $payload */
         $payload = json_decode($matches[1], true, flags: JSON_THROW_ON_ERROR);
 
         return $payload;

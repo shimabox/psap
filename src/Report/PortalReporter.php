@@ -24,6 +24,8 @@ use RuntimeException;
  *
  * 図の描画は同梱した mermaid.min.js でブラウザ内実行するため、外部サービスへの通信は
  * 一切発生しない。出力 HTML には外部オリジンへの参照を含めず、CSP でも遮断する。
+ *
+ * @phpstan-import-type CycleEdge from ReportData
  */
 final class PortalReporter implements ReporterInterface
 {
@@ -216,6 +218,7 @@ final class PortalReporter implements ReporterInterface
                 . $diagnosticCount . '. <span data-i18n="diagnosticsHint">'
                 . 'See the Interactive I/A tab for full details.</span></p>';
         }
+        $html .= $this->wiringNotice($data);
 
         $html .= '<h3 class="panel-title" data-i18n="worstDistanceHeading">Highest distance from the main sequence</h3>';
         $html .= '<p class="scope-note" data-i18n="worstDistanceNote">'
@@ -388,15 +391,35 @@ final class PortalReporter implements ReporterInterface
             . '</tr></thead><tbody>' . $body . '</tbody></table></div>';
     }
 
+    /** 循環の検出から除いた依存があることの通知。数値は翻訳対象の <span> の外に置く。 */
+    private function wiringNotice(ReportData $data): string
+    {
+        if (!$data->ignoreWiring) {
+            return '';
+        }
+
+        return '<p class="notice"><span data-i18n="wiringIgnoredNotice">'
+            . 'Cycle detection ignored class dependencies from wiring classes (--ignore-wiring).'
+            . ' Ignored class dependencies</span> '
+            . $data->wiringSummary()['ignoredClassDependencyCount'] . '</p>';
+    }
+
     private function renderCycles(ReportData $data): string
     {
+        $html = $this->wiringNotice($data);
+        if ($data->needsWiringNote()) {
+            $html .= '<p class="diagram-note" data-i18n="wiringHelp">'
+                . 'A wiring class registers implementations in a DI container.'
+                . ' psap detects one by a known base class such as a Laravel ServiceProvider, or by --composition-root.'
+                . ' This is a label, not a judgement of the dependency.</p>';
+        }
+
         $groups = $data->cycleGroups();
         if ($groups === []) {
-            return '<p class="empty ok" data-i18n="noCyclesFound">'
+            return $html . '<p class="empty ok" data-i18n="noCyclesFound">'
                 . 'No circular dependencies (ADP violations) were detected.</p>';
         }
 
-        $html = '';
         foreach ($groups as $index => $group) {
             $relationKey = $group['namespaceRelation'] === 'hierarchical'
                 ? 'hierarchicalNamespaces'
@@ -416,6 +439,13 @@ final class PortalReporter implements ReporterInterface
                 $body .= $this->chips($group['omittedComponents'], false);
             }
 
+            if (ReportData::totalWiringCount($group['edges']) > 0) {
+                $body .= $group['wiringOnly']
+                    ? '<p class="cycle-wiring" data-i18n="cycleWithoutWiringNone">'
+                        . 'Without dependencies from wiring classes, no cycle remains among these components.</p>'
+                    : '<p class="cycle-wiring" data-i18n="cycleWithoutWiringRemains">'
+                        . 'Without dependencies from wiring classes, a cycle remains among these components.</p>';
+            }
             $body .= $this->renderCycleEdges($group['edges']);
 
             $body .= '<p class="cycle-label" data-i18n="dependencyEvidence">Dependency evidence</p>';
@@ -432,7 +462,7 @@ final class PortalReporter implements ReporterInterface
     /**
      * 循環の中の依存の一覧。どちらの向きが正しいかは書かず、数だけを示す。
      *
-     * @param list<array{from: string, to: string, classDependencyCount: int, reverseCount: int, inRepresentativePath: bool}> $edges
+     * @param list<CycleEdge> $edges
      */
     private function renderCycleEdges(array $edges): string
     {
@@ -440,6 +470,8 @@ final class PortalReporter implements ReporterInterface
             return '';
         }
 
+        // 上限で表に出ない依存にだけ件数があるときも列を出す
+        $showsWiring = ReportData::totalWiringCount($edges) > 0;
         $body = '';
         foreach (array_slice($edges, 0, self::CYCLE_EDGE_LIMIT) as $edge) {
             $body .= '<tr>'
@@ -450,8 +482,10 @@ final class PortalReporter implements ReporterInterface
                 . '<td>' . ($edge['inRepresentativePath']
                     ? '<span data-i18n="edgeInRepresentativePathYes">yes</span>'
                     : '') . '</td>'
+                . ($showsWiring ? '<td>' . $edge['wiringCount'] . '</td>' : '')
                 . '</tr>';
         }
+        $omittedWiringCount = ReportData::totalWiringCount(array_slice($edges, self::CYCLE_EDGE_LIMIT));
 
         return '<p class="cycle-label"><span data-i18n="edgesInCycle">Edges in this cycle</span> ('
             . count($edges) . ')</p>'
@@ -461,8 +495,13 @@ final class PortalReporter implements ReporterInterface
             . '<th data-i18n="edgeClassDependencies">Class dependencies</th>'
             . '<th data-i18n="edgeOppositeDirection">Opposite direction</th>'
             . '<th data-i18n="edgeInRepresentativePath">In representative path</th>'
+            . ($showsWiring ? '<th data-i18n="edgeWiring">From wiring classes</th>' : '')
             . '</tr></thead><tbody>' . $body . '</tbody></table></div>'
-            . $this->remainder(count($edges) - self::CYCLE_EDGE_LIMIT, 'edgesMore', 'more edges');
+            . $this->remainder(count($edges) - self::CYCLE_EDGE_LIMIT, 'edgesMore', 'more edges')
+            . ($omittedWiringCount > 0
+                ? '<p class="scope-note"><span data-i18n="edgesOmittedWiring">'
+                    . 'Class dependencies from wiring classes in the omitted edges</span> ' . $omittedWiringCount . '</p>'
+                : '');
     }
 
     /**
@@ -714,6 +753,7 @@ final class PortalReporter implements ReporterInterface
     .diagram-block { margin-bottom: 34px; }
     .diagram-block h3 { margin: 0 0 6px; font-size: .96rem; }
     .diagram-note { margin: 0 0 12px; color: var(--muted); font-size: .8rem; }
+    .notice + .diagram-note { margin-top: 12px; }
     .diagram {
       overflow: auto;
       border: 1px solid var(--grid);
@@ -793,6 +833,7 @@ final class PortalReporter implements ReporterInterface
     .arrow { color: var(--pain); font-weight: 700; }
     .cycle-edges th:nth-child(2), .cycle-edges td:nth-child(2) { text-align: left; }
     .cycle-edges td:nth-child(2) { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+    .cycle-wiring { margin: 18px 0 0; font-size: .84rem; }
     .edge { margin-top: 12px; border: 1px solid var(--grid); }
     .edge h4 {
       margin: 0;
@@ -1036,7 +1077,13 @@ __PSAP_MERMAID_LICENSE__
           edgeOppositeDirection: 'Opposite direction',
           edgeInRepresentativePath: 'In representative path',
           edgeInRepresentativePathYes: 'yes',
+          edgeWiring: 'From wiring classes',
           edgesMore: 'more edges',
+          edgesOmittedWiring: 'Class dependencies from wiring classes in the omitted edges',
+          cycleWithoutWiringNone: 'Without dependencies from wiring classes, no cycle remains among these components.',
+          cycleWithoutWiringRemains: 'Without dependencies from wiring classes, a cycle remains among these components.',
+          wiringIgnoredNotice: 'Cycle detection ignored class dependencies from wiring classes (--ignore-wiring). Ignored class dependencies',
+          wiringHelp: 'A wiring class registers implementations in a DI container. psap detects one by a known base class such as a Laravel ServiceProvider, or by --composition-root. This is a label, not a judgement of the dependency.',
           dependencyEvidence: 'Dependency evidence',
           noClassDependencies: 'No class dependencies were recorded for this edge.',
           noSourceEvidence: 'No source-location evidence was recorded.',
@@ -1125,7 +1172,13 @@ __PSAP_MERMAID_LICENSE__
           edgeOppositeDirection: '逆向き',
           edgeInRepresentativePath: '代表経路',
           edgeInRepresentativePathYes: '含む',
+          edgeWiring: 'DIコンテナへの登録を担うクラスから',
           edgesMore: '本の依存を省略',
+          edgesOmittedWiring: '省略した依存のうち、DIコンテナへの登録を担うクラスからのクラス依存',
+          cycleWithoutWiringNone: 'DIコンテナへの登録を担うクラスからの依存を除くと、これらのコンポーネントの間に循環は残りません。',
+          cycleWithoutWiringRemains: 'DIコンテナへの登録を担うクラスからの依存を除いても、これらのコンポーネントの間に循環が残ります。',
+          wiringIgnoredNotice: '循環の検出から、DIコンテナへの登録を担うクラスからの依存を除いています（--ignore-wiring）。除いたクラス依存',
+          wiringHelp: 'DIコンテナへの登録を担うクラスとは、「このインターフェイスの中身はこのクラス」とDIコンテナに登録するクラスです。LaravelのServiceProviderなど既知の基底クラスの継承か、--composition-rootの指定で見分けます。ラベルであり、依存の良し悪しは示しません。',
           dependencyEvidence: '依存の根拠',
           noClassDependencies: 'この辺にはクラス単位の依存が記録されていません。',
           noSourceEvidence: 'ソース位置の根拠は記録されていません。',
