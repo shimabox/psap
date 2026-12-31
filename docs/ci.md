@@ -18,6 +18,8 @@ psap analyze src/ --cycle-baseline psap-baseline.json --fail-on-cycle
 
 ベースラインには循環のメンバー、名前空間深度、docblock設定、除外パターンを保存します。比較時の解析条件が一致しない場合は入力エラーになります。解消した循環もtext、JSON、Markdownの比較結果へ出力します。
 
+`--ignore-wiring`を付けて保存したときだけ、そのこと（`ignoreWiring`）と`--composition-root`の指定（`compositionRoots`）も保存します。比較時も同じオプションを付けてください。食い違うと入力エラーになります。0.1.8以前のpsapは`ignoreWiring`を無視するため、比較の結果が変わることがあります。ベースラインを作ったときと同じ版のpsapで比較してください。
+
 既定の`--depth auto`は、名前空間が増えると選ぶ深度が変わることがあります。CIで使うときは、`--depth 2`のように、保存時と比較時に同じ深度を指定してください（[深度の選び方](analysis.md#名前空間深度の選び方)）。
 
 ## GitHub Actions

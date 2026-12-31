@@ -188,10 +188,20 @@ psap analyze <paths>... [options]
 | `--fail-on-cycle` | 循環依存が見つかった場合に失敗 | 無効 |
 | `--generate-cycle-baseline` | 現在の循環をベースラインへ保存 | なし |
 | `--cycle-baseline` | ベースラインと循環を比較 | なし |
+| `--ignore-wiring` | DIコンテナへの登録を担うクラス（Laravelの`ServiceProvider`など）からの依存を、循環の検出から除く | 無効 |
+| `--composition-root` | DIコンテナへの登録を担うクラスとして扱う型のFQCN。継承するクラスも含む。複数指定可 | なし |
 | `--no-docblock` | docblockからの依存抽出を無効化 | 無効 |
 | `--memory-limit` | 解析に使うメモリの上限。`512M`、`2G`など。無制限は`--memory-limit=-1` | 2G未満なら2Gまで引き上げ |
 
 `--depth`はファイル探索の深さではなく、名前空間を束ねる階層です。`--depth auto`は共通名前空間の次の階層を選びます。まずは`auto`を使い、解析結果が1コンポーネントになる場合や、独立した責務が同じコンポーネントにまとまる場合に1段ずつ増やしてください。depthを増やすと内部依存が見える一方、コンポーネント数、計算量、レポートサイズも増える可能性があります。詳しい選び方と性能特性は[解析内容と出力形式](analysis.md#名前空間深度の選び方)を参照してください。
+
+`--composition-root`の値は、シェルで`\`が消えないように引用符で囲みます。
+
+```bash
+psap analyze src/ --ignore-wiring --composition-root 'App\Support\BaseProvider'
+```
+
+`--composition-root`だけでは、循環の検出は変わりません。対象になるクラスと表示の内容は[DIコンテナへの登録を担うクラスからの依存](analysis.md#diコンテナへの登録を担うクラスからの依存)を参照してください。
 
 `--memory-limit`を省略すると、PHPの`memory_limit`が2G未満の場合だけ2Gまで引き上げます。2G以上か無制限なら変えません。値を指定した場合は、今の設定より小さくてもその値を使います。PHP 8.5以降の`max_memory_limit`で制限されている場合は、その値までしか上がりません（無制限の指定も同じです）。32ビット版のPHPでは、`2G`の代わりに`2147483647`が上限になります。無制限にするときは`--memory-limit=-1`と`=`でつないでください。空白で区切った`--memory-limit -1`は使えません。
 
