@@ -21,6 +21,8 @@ psap自身を解析した[ポータルのデモ](https://shimabox.github.io/psap
 - 以前の解析から新しく増えた循環依存
 - 指標に含まれない解析対象外への依存
 
+psapの値は健康状態の点数ではありません。苦痛ゾーンには、ほとんど変わらない小さな部品も入ります。読む場所を探すために使ってください。
+
 ## おすすめの使い方
 
 最も有効なのは、既存プロジェクトのMarkdownレポートを作り、コードへアクセスできる生成AIと一緒に設計上の問題を確認する使い方です。
@@ -206,14 +208,21 @@ docker run --rm -v "$PWD":/workdir psap \
 
 ## CIで使う
 
-Dが閾値を超えた場合や、循環依存が見つかった場合に終了コード`1`を返せます。
+まず、今ある循環をベースラインに保存します。
 
 ```bash
 docker run --rm -v "$PWD":/workdir psap \
-  analyze src/ --threshold 0.6 --fail-on-cycle
+  analyze src/ --generate-cycle-baseline psap-baseline.json
 ```
 
-既存の循環をベースラインとして保存し、新しく増えた循環だけを検出することもできます。
+CIではベースラインと比較します。ベースラインにない循環があると終了コード`1`を返します。
+
+```bash
+docker run --rm -v "$PWD":/workdir psap \
+  analyze src/ --cycle-baseline psap-baseline.json --fail-on-cycle
+```
+
+`--threshold 0.6`のように指定すると、Dが閾値を超えたときも失敗させられます。小さな共通部品が当たりやすいので注意してください（詳しくは[CIでの利用](docs/ci.md)）。
 
 ## ドキュメント
 
