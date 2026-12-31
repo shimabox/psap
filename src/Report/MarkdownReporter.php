@@ -19,6 +19,12 @@ final class MarkdownReporter implements ReporterInterface
     private const int CYCLE_CLASS_DEPENDENCY_LIMIT = 10;
     private const int CYCLE_EVIDENCE_LIMIT = 5;
 
+    /** 循環の中の依存の表に出す本数の上限（全件は JSON に入る） */
+    private const int CYCLE_EDGE_LIMIT = 20;
+
+    /** 代表経路の外から、根拠まで出す依存の本数の上限 */
+    private const int CYCLE_EDGE_EVIDENCE_LIMIT = 3;
+
     /** 解析対象外依存で名前空間グループごとに表示する代表証拠の上限 */
     private const int OUT_OF_SCOPE_EVIDENCE_LIMIT = 3;
 
@@ -188,44 +194,120 @@ final class MarkdownReporter implements ReporterInterface
             }
             $lines[] = '';
 
+            array_push($lines, ...$this->cycleEdges($cycle['edges']));
             foreach ($cycle['dependencies'] as $dependency) {
-                $lines[] = sprintf(
-                    '#### %s to %s',
-                    $this->code($dependency['from']),
-                    $this->code($dependency['to']),
-                );
-                $lines[] = '';
-                $visibleDependencies = array_slice(
-                    $dependency['classDependencies'],
-                    0,
-                    self::CYCLE_CLASS_DEPENDENCY_LIMIT,
-                );
-                foreach ($visibleDependencies as $classDependency) {
-                    $lines[] = sprintf(
-                        '- %s to %s',
-                        $this->code($classDependency['from']),
-                        $this->code($classDependency['to']),
-                    );
-                    $visibleEvidence = array_slice($classDependency['evidence'], 0, self::CYCLE_EVIDENCE_LIMIT);
-                    foreach ($visibleEvidence as $evidence) {
-                        $lines[] = sprintf(
-                            '  - `%s` at %s',
-                            $evidence['kind'],
-                            $this->location($evidence['file'], $evidence['line']),
-                        );
-                    }
-                    $remainingEvidence = count($classDependency['evidence']) - count($visibleEvidence);
-                    if ($remainingEvidence > 0) {
-                        $lines[] = sprintf('  - %d additional source location%s omitted', $remainingEvidence, $remainingEvidence === 1 ? '' : 's');
-                    }
+                array_push($lines, ...$this->dependencyEvidence($dependency));
+            }
+            foreach ($this->edgesNeedingEvidence($cycle['edges']) as $edge) {
+                $dependency = $data->edgeDetail($edge['from'], $edge['to']);
+                if ($dependency !== null) {
+                    array_push($lines, ...$this->dependencyEvidence($dependency));
                 }
-                $remainingDependencies = count($dependency['classDependencies']) - count($visibleDependencies);
-                if ($remainingDependencies > 0) {
-                    $lines[] = sprintf('- %d additional class dependenc%s omitted', $remainingDependencies, $remainingDependencies === 1 ? 'y' : 'ies');
-                }
-                $lines[] = '';
             }
         }
+
+        return $lines;
+    }
+
+    /**
+     * 循環の中の依存の一覧。どちらの向きが正しいかは書かず、数だけを示す。
+     *
+     * @param list<array{from: string, to: string, classDependencyCount: int, reverseCount: int, inRepresentativePath: bool}> $edges
+     * @return list<string>
+     */
+    private function cycleEdges(array $edges): array
+    {
+        if ($edges === []) {
+            return [];
+        }
+
+        $lines = [
+            sprintf('#### Edges in this cycle (%d)', count($edges)),
+            '',
+            '| From | To | Class dependencies | Opposite direction | In representative path |',
+            '|---|---|---:|---:|---|',
+        ];
+        $visibleEdges = array_slice($edges, 0, self::CYCLE_EDGE_LIMIT);
+        foreach ($visibleEdges as $edge) {
+            $lines[] = sprintf(
+                '| %s | %s | %d | %d | %s |',
+                $this->code($edge['from']),
+                $this->code($edge['to']),
+                $edge['classDependencyCount'],
+                $edge['reverseCount'],
+                $edge['inRepresentativePath'] ? 'yes' : '',
+            );
+        }
+        $lines[] = '';
+
+        $remaining = count($edges) - count($visibleEdges);
+        if ($remaining > 0) {
+            $lines[] = sprintf('%d additional edge%s omitted.', $remaining, $remaining === 1 ? '' : 's');
+            $lines[] = '';
+        }
+
+        return $lines;
+    }
+
+    /**
+     * 代表経路とは別に根拠を出す依存。代表経路の分は根拠がもう出ているので選ばない。
+     *
+     * @param list<array{from: string, to: string, classDependencyCount: int, reverseCount: int, inRepresentativePath: bool}> $edges
+     * @return list<array{from: string, to: string, classDependencyCount: int, reverseCount: int, inRepresentativePath: bool}>
+     */
+    private function edgesNeedingEvidence(array $edges): array
+    {
+        $candidates = array_filter(
+            $edges,
+            static fn (array $edge): bool => $edge['reverseCount'] > 0 && !$edge['inRepresentativePath'],
+        );
+
+        return array_slice(array_values($candidates), 0, self::CYCLE_EDGE_EVIDENCE_LIMIT);
+    }
+
+    /**
+     * @param array{
+     *     from: string,
+     *     to: string,
+     *     classDependencies: list<array{
+     *         from: string,
+     *         to: string,
+     *         evidence: list<array{kind: string, file: string, line: int}>
+     *     }>,
+     * } $dependency
+     * @return list<string>
+     */
+    private function dependencyEvidence(array $dependency): array
+    {
+        $lines = [
+            sprintf('#### %s to %s', $this->code($dependency['from']), $this->code($dependency['to'])),
+            '',
+        ];
+        $visibleDependencies = array_slice($dependency['classDependencies'], 0, self::CYCLE_CLASS_DEPENDENCY_LIMIT);
+        foreach ($visibleDependencies as $classDependency) {
+            $lines[] = sprintf(
+                '- %s to %s',
+                $this->code($classDependency['from']),
+                $this->code($classDependency['to']),
+            );
+            $visibleEvidence = array_slice($classDependency['evidence'], 0, self::CYCLE_EVIDENCE_LIMIT);
+            foreach ($visibleEvidence as $evidence) {
+                $lines[] = sprintf(
+                    '  - `%s` at %s',
+                    $evidence['kind'],
+                    $this->location($evidence['file'], $evidence['line']),
+                );
+            }
+            $remainingEvidence = count($classDependency['evidence']) - count($visibleEvidence);
+            if ($remainingEvidence > 0) {
+                $lines[] = sprintf('  - %d additional source location%s omitted', $remainingEvidence, $remainingEvidence === 1 ? '' : 's');
+            }
+        }
+        $remainingDependencies = count($dependency['classDependencies']) - count($visibleDependencies);
+        if ($remainingDependencies > 0) {
+            $lines[] = sprintf('- %d additional class dependenc%s omitted', $remainingDependencies, $remainingDependencies === 1 ? 'y' : 'ies');
+        }
+        $lines[] = '';
 
         return $lines;
     }

@@ -55,6 +55,7 @@ use Psap\Report\ReportData;
  *     representativePath: list<string>,
  *     omittedComponents: list<string>,
  *     dependencies: list<Dependency>,
+ *     edges: list<array{from: string, to: string, classDependencyCount: int, reverseCount: int, inRepresentativePath: bool}>,
  * }
  * @phpstan-type JsonReport array{
  *     summary: array{componentCount: int, namespaceDepth: int|null, metricsEvaluable: bool, meanDistance: float|null, varianceDistance: float|null},

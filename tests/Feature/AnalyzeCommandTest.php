@@ -24,6 +24,7 @@ use Symfony\Component\Console\Tester\CommandTester;
  *     representativePath: list<string>,
  *     omittedComponents: list<string>,
  *     dependencies: list<Dependency>,
+ *     edges: list<array{from: string, to: string, classDependencyCount: int, reverseCount: int, inRepresentativePath: bool}>,
  * }
  * @phpstan-type JsonReport array{
  *     summary: array{componentCount: int, namespaceDepth: int|null, metricsEvaluable: bool, meanDistance: float|null, varianceDistance: float|null},
@@ -79,6 +80,7 @@ final class AnalyzeCommandTest extends TestCase
 {
     private const SIMPLE_PROJECT = __DIR__ . '/../Fixtures/SimpleProject';
     private const CYCLIC_PROJECT = __DIR__ . '/../Fixtures/CyclicProject';
+    private const WEIGHTED_CYCLE_PROJECT = __DIR__ . '/../Fixtures/WeightedCycleProject';
     private const DOCBLOCK_ONLY_PROJECT = __DIR__ . '/../Fixtures/DocblockOnlyProject';
     private const BROKEN_PROJECT = __DIR__ . '/../Fixtures/BrokenProject';
     private const FUNCTION_ONLY_PROJECT = __DIR__ . '/../Fixtures/FunctionOnlyProject';
@@ -550,6 +552,22 @@ final class AnalyzeCommandTest extends TestCase
         self::assertContains($evidence[0]['kind'], ['parameter_type', 'return_type']);
         self::assertStringNotContainsString(self::CYCLIC_PROJECT, $evidence[0]['file']);
         self::assertGreaterThan(0, $evidence[0]['line']);
+    }
+
+    public function testJsonFormatListsEveryEdgeInTheCycleFromTheSmallerDirection(): void
+    {
+        $tester = $this->commandTester();
+
+        $tester->execute(['paths' => [self::WEIGHTED_CYCLE_PROJECT], '--depth' => '3', '--format' => 'json']);
+
+        $decoded = $this->decodeJson($tester->getDisplay());
+        self::assertCount(1, $decoded['cycleGroups']);
+        self::assertSame([
+            ['Fixture\\WeightedCycle\\B', 'Fixture\\WeightedCycle\\A', 1, 3, true],
+            ['Fixture\\WeightedCycle\\A', 'Fixture\\WeightedCycle\\B', 3, 1, true],
+            ['Fixture\\WeightedCycle\\B', 'Fixture\\WeightedCycle\\C', 1, 0, false],
+            ['Fixture\\WeightedCycle\\C', 'Fixture\\WeightedCycle\\A', 1, 0, false],
+        ], array_map(static fn (array $edge): array => array_values($edge), $decoded['cycleGroups'][0]['edges']));
     }
 
     public function testWarnsWhenDepthCollapsesDeeperNamespacesIntoOneComponent(): void

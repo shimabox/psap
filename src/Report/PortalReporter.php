@@ -48,6 +48,9 @@ final class PortalReporter implements ReporterInterface
 
     private const int OUT_OF_SCOPE_EVIDENCE_LIMIT = 3;
 
+    /** 循環の中の依存の表に出す本数の上限（全件は JSON に入る） */
+    private const int CYCLE_EDGE_LIMIT = 20;
+
     private const string MERMAID_ASSET_PATH = __DIR__ . '/../../resources/js/mermaid.min.js';
 
     private const string MERMAID_LICENSE_PATH = __DIR__ . '/../../resources/js/mermaid.LICENSE';
@@ -415,6 +418,8 @@ final class PortalReporter implements ReporterInterface
                 $body .= $this->chips($group['omittedComponents'], false);
             }
 
+            $body .= $this->renderCycleEdges($group['edges']);
+
             $body .= '<p class="cycle-label" data-i18n="dependencyEvidence">Dependency evidence</p>';
             $body .= $this->renderDependencies($group['dependencies']);
 
@@ -424,6 +429,42 @@ final class PortalReporter implements ReporterInterface
         }
 
         return $html;
+    }
+
+    /**
+     * 循環の中の依存の一覧。どちらの向きが正しいかは書かず、数だけを示す。
+     *
+     * @param list<array{from: string, to: string, classDependencyCount: int, reverseCount: int, inRepresentativePath: bool}> $edges
+     */
+    private function renderCycleEdges(array $edges): string
+    {
+        if ($edges === []) {
+            return '';
+        }
+
+        $body = '';
+        foreach (array_slice($edges, 0, self::CYCLE_EDGE_LIMIT) as $edge) {
+            $body .= '<tr>'
+                . '<td>' . $this->escape($edge['from']) . '</td>'
+                . '<td>' . $this->escape($edge['to']) . '</td>'
+                . '<td>' . $edge['classDependencyCount'] . '</td>'
+                . '<td>' . $edge['reverseCount'] . '</td>'
+                . '<td>' . ($edge['inRepresentativePath']
+                    ? '<span data-i18n="edgeInRepresentativePathYes">yes</span>'
+                    : '') . '</td>'
+                . '</tr>';
+        }
+
+        return '<p class="cycle-label"><span data-i18n="edgesInCycle">Edges in this cycle</span> ('
+            . count($edges) . ')</p>'
+            . '<div class="table-wrap cycle-edges"><table><thead><tr>'
+            . '<th data-i18n="edgeFrom">From</th>'
+            . '<th data-i18n="edgeTo">To</th>'
+            . '<th data-i18n="edgeClassDependencies">Class dependencies</th>'
+            . '<th data-i18n="edgeOppositeDirection">Opposite direction</th>'
+            . '<th data-i18n="edgeInRepresentativePath">In representative path</th>'
+            . '</tr></thead><tbody>' . $body . '</tbody></table></div>'
+            . $this->remainder(count($edges) - self::CYCLE_EDGE_LIMIT, 'edgesMore', 'more edges');
     }
 
     /**
@@ -752,6 +793,8 @@ final class PortalReporter implements ReporterInterface
       overflow-wrap: anywhere;
     }
     .arrow { color: var(--pain); font-weight: 700; }
+    .cycle-edges th:nth-child(2), .cycle-edges td:nth-child(2) { text-align: left; }
+    .cycle-edges td:nth-child(2) { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
     .edge { margin-top: 12px; border: 1px solid var(--grid); }
     .edge h4 {
       margin: 0;
@@ -988,6 +1031,14 @@ __PSAP_MERMAID_LICENSE__
           representativePath: 'Representative shortest path',
           involvedComponents: 'Components in this cycle',
           omittedFromPath: 'Not shown in the representative path',
+          edgesInCycle: 'Edges in this cycle',
+          edgeFrom: 'From',
+          edgeTo: 'To',
+          edgeClassDependencies: 'Class dependencies',
+          edgeOppositeDirection: 'Opposite direction',
+          edgeInRepresentativePath: 'In representative path',
+          edgeInRepresentativePathYes: 'yes',
+          edgesMore: 'more edges',
           dependencyEvidence: 'Dependency evidence',
           noClassDependencies: 'No class dependencies were recorded for this edge.',
           noSourceEvidence: 'No source-location evidence was recorded.',
@@ -1069,6 +1120,14 @@ __PSAP_MERMAID_LICENSE__
           representativePath: '代表となる最短経路',
           involvedComponents: 'この循環に含まれるコンポーネント',
           omittedFromPath: '代表経路に含まれないコンポーネント',
+          edgesInCycle: 'この循環の中の依存',
+          edgeFrom: '依存元',
+          edgeTo: '依存先',
+          edgeClassDependencies: 'クラス依存',
+          edgeOppositeDirection: '逆向き',
+          edgeInRepresentativePath: '代表経路',
+          edgeInRepresentativePathYes: '含む',
+          edgesMore: '本の依存を省略',
           dependencyEvidence: '依存の根拠',
           noClassDependencies: 'この辺にはクラス単位の依存が記録されていません。',
           noSourceEvidence: 'ソース位置の根拠は記録されていません。',
