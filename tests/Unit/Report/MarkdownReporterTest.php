@@ -28,6 +28,32 @@ use Psap\Report\ReportData;
 
 final class MarkdownReporterTest extends TestCase
 {
+    private const array FIRST_TEN_NAMESPACE_ROWS = [
+        '| `Vendor\\Ns01` | 1 | 1 |',
+        '| `Vendor\\Ns02` | 1 | 1 |',
+        '| `Vendor\\Ns03` | 1 | 1 |',
+        '| `Vendor\\Ns04` | 1 | 1 |',
+        '| `Vendor\\Ns05` | 1 | 1 |',
+        '| `Vendor\\Ns06` | 1 | 1 |',
+        '| `Vendor\\Ns07` | 1 | 1 |',
+        '| `Vendor\\Ns08` | 1 | 1 |',
+        '| `Vendor\\Ns09` | 1 | 1 |',
+        '| `Vendor\\Ns10` | 1 | 1 |',
+    ];
+
+    private const array FIRST_TEN_COMPONENT_ROWS = [
+        '| `App\\Comp01` | 1 |',
+        '| `App\\Comp02` | 1 |',
+        '| `App\\Comp03` | 1 |',
+        '| `App\\Comp04` | 1 |',
+        '| `App\\Comp05` | 1 |',
+        '| `App\\Comp06` | 1 |',
+        '| `App\\Comp07` | 1 |',
+        '| `App\\Comp08` | 1 |',
+        '| `App\\Comp09` | 1 |',
+        '| `App\\Comp10` | 1 |',
+    ];
+
     public function testRendersAnalysisContextPrioritiesCycleEvidenceAndMetrics(): void
     {
         $metrics = [
@@ -190,7 +216,7 @@ final class MarkdownReporterTest extends TestCase
             outOfScopeDependencies: $this->outOfScopeReport(),
         );
 
-        $output = (new MarkdownReporter())->render($data);
+        $output = (new MarkdownReporter(verbose: true))->render($data);
 
         self::assertStringContainsString('## Dependencies outside analysis scope', $output);
         self::assertStringContainsString('Distinct classes outside the analysis scope 3 in 2 namespaces.', $output);
@@ -232,11 +258,49 @@ final class MarkdownReporterTest extends TestCase
             ),
         );
 
-        $output = (new MarkdownReporter())->render($data);
+        $output = (new MarkdownReporter(verbose: true))->render($data);
 
         self::assertStringContainsString('at `Http/Controller.php:3`', $output);
         self::assertStringNotContainsString('at `Http/Controller.php:4`', $output);
         self::assertStringContainsString('- 2 additional source locations omitted', $output);
+    }
+
+    public function testRendersOutOfScopeSectionInFull(): void
+    {
+        $data = new ReportData(
+            [],
+            MetricsSummary::from([]),
+            [],
+            outOfScopeDependencies: $this->outOfScopeReport(),
+        );
+
+        $output = (new MarkdownReporter(verbose: true))->render($data);
+
+        $expected = <<<'MARKDOWN'
+            ## Dependencies outside analysis scope
+
+            Distinct classes outside the analysis scope 3 in 2 namespaces. These are excluded from Ca, Ce, I, A and D.
+
+            | Namespace | Classes | Referencing classes |
+            |---|---:|---:|
+            | `Vendor\Support\Facades` | 2 | 2 |
+            | `(global)` | 1 | 1 |
+
+            ### `App\Http`
+
+            | Namespace | Classes | Referencing classes |
+            |---|---:|---:|
+            | `Vendor\Support\Facades` | 1 | 1 |
+            | `(global)` | 1 | 1 |
+
+            - `Vendor\Support\Facades`
+              - `App\Http\Controller` to `Vendor\Support\Facades\DB` using `static_call` at `Http/Controller.php:12`
+
+            - `(global)` no source evidence available
+
+
+            MARKDOWN;
+        self::assertSame($expected, $this->outOfScopeSection($output));
     }
 
     public function testRendersOutOfScopeSectionWithZeroWhenNothingIsOutOfScope(): void
@@ -246,6 +310,283 @@ final class MarkdownReporterTest extends TestCase
         $output = (new MarkdownReporter())->render($data);
 
         self::assertStringContainsString("## Dependencies outside analysis scope\n\n0 (None)", $output);
+    }
+
+    public function testSummarizesOutOfScopeDependenciesWithoutVerbose(): void
+    {
+        $section = $this->renderOutOfScopeSection(new MarkdownReporter(), $this->outOfScopeReport());
+
+        $expected = <<<'MARKDOWN'
+            ## Dependencies outside analysis scope
+
+            Distinct classes outside the analysis scope 3 in 2 namespaces. These are excluded from Ca, Ce, I, A and D.
+
+            | Namespace | Classes | Referencing classes |
+            |---|---:|---:|
+            | `Vendor\Support\Facades` | 2 | 2 |
+            | `(global)` | 1 | 1 |
+
+            | Component | Classes |
+            |---|---:|
+            | `App\Http` | 2 |
+
+            Run with `-v` or `--format json` for the full list and source locations.
+
+
+            MARKDOWN;
+        self::assertSame($expected, $section);
+    }
+
+    public function testSummaryShowsAllNamespacesUpToTheLimit(): void
+    {
+        $section = $this->renderOutOfScopeSection(new MarkdownReporter(), $this->countedOutOfScopeReport(10, 1));
+
+        self::assertSame(self::FIRST_TEN_NAMESPACE_ROWS, $this->rowsStartingWith('| `Vendor\\Ns', $section));
+        self::assertStringNotContainsString('omitted.', $section);
+    }
+
+    public function testSummaryOmitsOneNamespaceBeyondTheLimit(): void
+    {
+        $section = $this->renderOutOfScopeSection(new MarkdownReporter(), $this->countedOutOfScopeReport(11, 1));
+
+        self::assertSame(self::FIRST_TEN_NAMESPACE_ROWS, $this->rowsStartingWith('| `Vendor\\Ns', $section));
+        self::assertStringContainsString("\n\n1 additional namespace omitted.\n\n| Component | Classes |\n", $section);
+    }
+
+    public function testSummaryOmitsMultipleNamespacesBeyondTheLimit(): void
+    {
+        $section = $this->renderOutOfScopeSection(new MarkdownReporter(), $this->countedOutOfScopeReport(12, 1));
+
+        self::assertSame(self::FIRST_TEN_NAMESPACE_ROWS, $this->rowsStartingWith('| `Vendor\\Ns', $section));
+        self::assertStringContainsString("\n\n2 additional namespaces omitted.\n\n| Component | Classes |\n", $section);
+    }
+
+    public function testSummaryShowsAllComponentsUpToTheLimit(): void
+    {
+        $section = $this->renderOutOfScopeSection(new MarkdownReporter(), $this->countedOutOfScopeReport(1, 10));
+
+        self::assertSame(self::FIRST_TEN_COMPONENT_ROWS, $this->rowsStartingWith('| `App\\Comp', $section));
+        self::assertStringNotContainsString('omitted.', $section);
+    }
+
+    public function testSummaryOmitsOneComponentBeyondTheLimit(): void
+    {
+        $section = $this->renderOutOfScopeSection(new MarkdownReporter(), $this->countedOutOfScopeReport(1, 11));
+
+        self::assertSame(self::FIRST_TEN_COMPONENT_ROWS, $this->rowsStartingWith('| `App\\Comp', $section));
+        self::assertStringContainsString("\n\n1 additional component omitted.\n\nRun with ", $section);
+    }
+
+    public function testSummaryOmitsMultipleComponentsBeyondTheLimit(): void
+    {
+        $section = $this->renderOutOfScopeSection(new MarkdownReporter(), $this->countedOutOfScopeReport(1, 12));
+
+        self::assertSame(self::FIRST_TEN_COMPONENT_ROWS, $this->rowsStartingWith('| `App\\Comp', $section));
+        self::assertStringContainsString("\n\n2 additional components omitted.\n\nRun with ", $section);
+    }
+
+    public function testSummaryKeepsTheGivenOrderWhenBothTablesExceedTheLimit(): void
+    {
+        $section = $this->renderOutOfScopeSection(new MarkdownReporter(), $this->ascendingOutOfScopeReport());
+
+        $expected = <<<'MARKDOWN'
+            ## Dependencies outside analysis scope
+
+            Distinct classes outside the analysis scope 66 in 11 namespaces. These are excluded from Ca, Ce, I, A and D.
+
+            | Namespace | Classes | Referencing classes |
+            |---|---:|---:|
+            | `Vendor\Ns11` | 1 | 2 |
+            | `Vendor\Ns10` | 2 | 3 |
+            | `Vendor\Ns09` | 3 | 4 |
+            | `Vendor\Ns08` | 4 | 5 |
+            | `Vendor\Ns07` | 5 | 6 |
+            | `Vendor\Ns06` | 6 | 7 |
+            | `Vendor\Ns05` | 7 | 8 |
+            | `Vendor\Ns04` | 8 | 9 |
+            | `Vendor\Ns03` | 9 | 10 |
+            | `Vendor\Ns02` | 10 | 11 |
+
+            1 additional namespace omitted.
+
+            | Component | Classes |
+            |---|---:|
+            | `App\Comp11` | 2 |
+            | `App\Comp10` | 3 |
+            | `App\Comp09` | 4 |
+            | `App\Comp08` | 5 |
+            | `App\Comp07` | 6 |
+            | `App\Comp06` | 7 |
+            | `App\Comp05` | 8 |
+            | `App\Comp04` | 9 |
+            | `App\Comp03` | 10 |
+            | `App\Comp02` | 11 |
+
+            1 additional component omitted.
+
+            Run with `-v` or `--format json` for the full list and source locations.
+
+
+            MARKDOWN;
+        self::assertSame($expected, $section);
+    }
+
+    public function testVerboseShowsAllNamespacesAndComponentsBeyondTheSummaryLimit(): void
+    {
+        $section = $this->renderOutOfScopeSection(
+            new MarkdownReporter(verbose: true),
+            $this->ascendingOutOfScopeReport(),
+        );
+
+        // コンポーネントごとの表にも同じ名前空間が出るため、全体の表は最初の `### ` より前だけを見る
+        $overall = strstr($section, "\n### ", true);
+        self::assertNotFalse($overall);
+        self::assertSame([
+            '| `Vendor\\Ns11` | 1 | 2 |',
+            '| `Vendor\\Ns10` | 2 | 3 |',
+            '| `Vendor\\Ns09` | 3 | 4 |',
+            '| `Vendor\\Ns08` | 4 | 5 |',
+            '| `Vendor\\Ns07` | 5 | 6 |',
+            '| `Vendor\\Ns06` | 6 | 7 |',
+            '| `Vendor\\Ns05` | 7 | 8 |',
+            '| `Vendor\\Ns04` | 8 | 9 |',
+            '| `Vendor\\Ns03` | 9 | 10 |',
+            '| `Vendor\\Ns02` | 10 | 11 |',
+            '| `Vendor\\Ns01` | 11 | 12 |',
+        ], $this->rowsStartingWith('| `Vendor\\Ns', $overall));
+        self::assertSame([
+            '### `App\\Comp11`',
+            '### `App\\Comp10`',
+            '### `App\\Comp09`',
+            '### `App\\Comp08`',
+            '### `App\\Comp07`',
+            '### `App\\Comp06`',
+            '### `App\\Comp05`',
+            '### `App\\Comp04`',
+            '### `App\\Comp03`',
+            '### `App\\Comp02`',
+            '### `App\\Comp01`',
+        ], $this->rowsStartingWith('### ', $section));
+        self::assertStringNotContainsString('omitted.', $section);
+        self::assertStringNotContainsString('Run with', $section);
+    }
+
+    public function testRendersTheSameEmptyOutOfScopeSectionRegardlessOfVerbose(): void
+    {
+        $expected = <<<'MARKDOWN'
+            ## Dependencies outside analysis scope
+
+            0 (None)
+
+
+            MARKDOWN;
+
+        $report = OutOfScopeDependencyReport::empty();
+        self::assertSame($expected, $this->renderOutOfScopeSection(new MarkdownReporter(), $report));
+        self::assertSame($expected, $this->renderOutOfScopeSection(new MarkdownReporter(verbose: true), $report));
+    }
+
+    public function testSummaryLeavesOutTheComponentTableWhenNoComponentsAreGiven(): void
+    {
+        $section = $this->renderOutOfScopeSection(new MarkdownReporter(), $this->countedOutOfScopeReport(1, 0));
+
+        self::assertStringNotContainsString('| Component | Classes |', $section);
+        self::assertStringContainsString("| `Vendor\\Ns01` | 1 | 1 |\n\nRun with ", $section);
+    }
+
+    private function renderOutOfScopeSection(MarkdownReporter $reporter, OutOfScopeDependencyReport $report): string
+    {
+        return $this->outOfScopeSection($reporter->render(new ReportData(
+            [],
+            MetricsSummary::from([]),
+            [],
+            outOfScopeDependencies: $report,
+        )));
+    }
+
+    /** @return list<string> */
+    private function rowsStartingWith(string $prefix, string $section): array
+    {
+        return array_values(array_filter(
+            explode("\n", $section),
+            static fn (string $line): bool => str_starts_with($line, $prefix),
+        ));
+    }
+
+    /**
+     * 上限の検証用に、どの行も1クラスの集計を指定した件数だけ組み立てる。
+     */
+    private function countedOutOfScopeReport(int $groupCount, int $componentCount): OutOfScopeDependencyReport
+    {
+        $groups = [];
+        foreach ($this->numbered('Vendor\\Ns', $groupCount) as $namespace) {
+            $groups[] = new OutOfScopeDependencyGroup($namespace, [$namespace . '\\C01'], ['App\\Src01'], []);
+        }
+
+        $components = [];
+        foreach ($this->numbered('App\\Comp', $componentCount) as $name) {
+            $components[] = new OutOfScopeDependencyComponent($name, [
+                new OutOfScopeDependencyGroup('Vendor\\Ns01', ['Vendor\\Ns01\\C01'], [$name . '\\Source'], []),
+            ]);
+        }
+
+        return new OutOfScopeDependencyReport($groups, $components);
+    }
+
+    /**
+     * 並べ替えを検出するため、件数は昇順、名前は降順に並べた11件ずつの集計。
+     */
+    private function ascendingOutOfScopeReport(): OutOfScopeDependencyReport
+    {
+        $groups = [];
+        $components = [];
+        for ($classCount = 1; $classCount <= 11; $classCount++) {
+            $number = 12 - $classCount;
+            $namespace = sprintf('Vendor\\Ns%02d', $number);
+            $groups[] = new OutOfScopeDependencyGroup(
+                $namespace,
+                $this->numbered($namespace . '\\C', $classCount),
+                $this->numbered('App\\Src', $classCount + 1),
+                [],
+            );
+
+            $name = sprintf('App\\Comp%02d', $number);
+            $components[] = new OutOfScopeDependencyComponent($name, [
+                new OutOfScopeDependencyGroup(
+                    'Vendor\\Ns01',
+                    $this->numbered('Vendor\\Ns01\\C', $classCount),
+                    [$name . '\\Source'],
+                    [],
+                ),
+                new OutOfScopeDependencyGroup('Vendor\\Ns02', ['Vendor\\Ns02\\C01'], [$name . '\\Source'], []),
+            ]);
+        }
+
+        return new OutOfScopeDependencyReport($groups, $components);
+    }
+
+    /** @return list<string> */
+    private function numbered(string $prefix, int $count): array
+    {
+        $names = [];
+        for ($number = 1; $number <= $count; $number++) {
+            $names[] = sprintf('%s%02d', $prefix, $number);
+        }
+
+        return $names;
+    }
+
+    /**
+     * 解析対象外依存の節だけを、次の `## ` 見出しの直前まで切り出す。
+     */
+    private function outOfScopeSection(string $output): string
+    {
+        $start = strpos($output, "\n## Dependencies outside analysis scope\n");
+        self::assertNotFalse($start);
+        $end = strpos($output, "\n## ", $start + 1);
+        self::assertNotFalse($end);
+
+        return substr($output, $start + 1, $end - $start);
     }
 
     private function outOfScopeReport(): OutOfScopeDependencyReport

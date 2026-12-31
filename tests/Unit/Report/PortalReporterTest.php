@@ -201,6 +201,15 @@ final class PortalReporterTest extends TestCase
         self::assertStringContainsString('## Dependencies outside analysis scope', $output);
     }
 
+    public function testSourcesTabMarkdownSummarizesOutOfScopeDependencies(): void
+    {
+        $data = $this->outOfScopeData(groupCount: 1, componentCount: 1, evidenceCount: 1);
+
+        $output = (new PortalReporter())->render($data);
+
+        self::assertStringContainsString('for the full list and source locations.', $output);
+    }
+
     public function testAllPlaceholdersAreSubstituted(): void
     {
         $output = (new PortalReporter())->render($this->simpleData());

@@ -767,7 +767,7 @@ final class AnalyzeCommandTest extends TestCase
             $text,
         );
 
-        $markdown = $this->render(['--format' => 'markdown']);
+        $markdown = $this->render(['--format' => 'markdown'], verbosity: OutputInterface::VERBOSITY_VERBOSE);
         self::assertStringContainsString('## Dependencies outside analysis scope', $markdown);
         self::assertStringContainsString('Distinct classes outside the analysis scope 4 in 3 namespaces.', $markdown);
         self::assertStringContainsString('| `Fixture\\Vendor\\Support\\Facades` | 2 | 2 |', $markdown);
@@ -786,6 +786,17 @@ final class AnalyzeCommandTest extends TestCase
         self::assertStringContainsString('Dependencies outside analysis scope: 4 classes in 3 namespaces', $text);
         self::assertStringNotContainsString('Fixture\\OutOfScope\\Http (4 classes):', $text);
         self::assertStringNotContainsString('Domain/Report.php:21', $text);
+    }
+
+    public function testMarkdownFormatShowsOnlyOutOfScopeSummaryWithoutVerbose(): void
+    {
+        $markdown = $this->render(['--format' => 'markdown']);
+
+        self::assertStringContainsString(
+            "\nRun with `-v` or `--format json` for the full list and source locations.\n",
+            $markdown,
+        );
+        self::assertStringNotContainsString('### `Fixture\\OutOfScope\\Domain`', $markdown);
     }
 
     public function testDoesNotReportPhpBuiltInTypesAsOutOfScopeDependencies(): void

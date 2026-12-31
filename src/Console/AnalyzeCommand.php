@@ -424,7 +424,7 @@ final class AnalyzeCommand extends Command
         return [
             'text' => static fn (bool $verbose): ReporterInterface => new TextReporter($verbose),
             'json' => static fn (bool $verbose): ReporterInterface => new JsonReporter(),
-            'markdown' => static fn (bool $verbose): ReporterInterface => new MarkdownReporter(),
+            'markdown' => static fn (bool $verbose): ReporterInterface => new MarkdownReporter($verbose),
             'html' => static fn (bool $verbose): ReporterInterface => new HtmlReporter(),
             'mermaid' => static fn (bool $verbose): ReporterInterface => new MermaidReporter(),
             'plantuml' => static fn (bool $verbose): ReporterInterface => new PlantUmlReporter(),
