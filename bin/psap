@@ -34,6 +34,28 @@ declare(strict_types=1);
 use Psap\Console\AnalyzeCommand;
 use Symfony\Component\Console\Application;
 
+// メモリ不足は例外として捕まえられないため、終了時の処理で対処を案内する。
+// 上限に達した直後でも動けるように、確保しておいた分を先に手放す。
+$reservedMemory = str_repeat("\0", 32 * 1024);
+register_shutdown_function(static function () use (&$reservedMemory): void {
+    $reservedMemory = null;
+
+    $error = error_get_last();
+    if (
+        $error === null
+        || $error['type'] !== E_ERROR
+        || !str_starts_with($error['message'], 'Allowed memory size')
+    ) {
+        return;
+    }
+
+    fwrite(
+        STDERR,
+        'メモリが足りず、解析を完了できませんでした。' . PHP_EOL
+        . '--memory-limit で上限を増やすか（例: --memory-limit=4G、無制限は --memory-limit=-1）、--exclude で解析対象を減らしてください。' . PHP_EOL,
+    );
+});
+
 $application = new Application('psap', '0.1.7');
 $application->add(new AnalyzeCommand());
 $application->run();

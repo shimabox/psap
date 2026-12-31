@@ -34,6 +34,7 @@ use Psap\Report\TextReporter;
 use RuntimeException;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Console\Formatter\OutputFormatter;
 use Symfony\Component\Console\Input\InputArgument;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
@@ -49,7 +50,7 @@ use Symfony\Component\Console\Output\OutputInterface;
  *   0 = 正常終了
  *   1 = --threshold で指定した D 値を超えるコンポーネントがあった、
  *       または --fail-on-cycle 指定時に循環依存（ADP違反）が見つかった
- *   2 = 入力エラー（存在しないパス、未知の --format）
+ *   2 = 入力エラー（存在しないパス、未知の --format、不正な --memory-limit）
  */
 #[AsCommand(name: 'analyze', description: 'PHP コードベースの SAP メトリクス（Ca/Ce/I/A/D）を計測する')]
 final class AnalyzeCommand extends Command
@@ -117,6 +118,12 @@ final class AnalyzeCommand extends Command
                 null,
                 InputOption::VALUE_NONE,
                 'docblock（@var / @param / @return / @throws）からの依存抽出を無効にする',
+            )
+            ->addOption(
+                'memory-limit',
+                null,
+                InputOption::VALUE_REQUIRED,
+                '解析に使うメモリの上限（例: 512M、2G。無制限は --memory-limit=-1）。省略時は、2G 未満なら 2G まで引き上げる',
             );
     }
 
@@ -209,6 +216,12 @@ final class AnalyzeCommand extends Command
 
         /** @var bool $noDocblock */
         $noDocblock = $input->getOption('no-docblock');
+
+        /** @var string|null $memoryLimitOption */
+        $memoryLimitOption = $input->getOption('memory-limit');
+        if (!$this->applyMemoryLimit($memoryLimitOption, $errorOutput)) {
+            return Command::INVALID;
+        }
 
         try {
             $sourceInventory = (new SourceFinder())->discover($paths, $excludePatterns);
@@ -358,6 +371,61 @@ final class AnalyzeCommand extends Command
         }
 
         return Command::SUCCESS;
+    }
+
+    /**
+     * memory_limit を適用する。指定された値を使えないときは、エラーを出して false を返す。
+     *
+     * 自動の引き上げは利用者が頼んだものではないため、できなくても何も知らせずに続ける。
+     */
+    private function applyMemoryLimit(?string $option, OutputInterface $errorOutput): bool
+    {
+        try {
+            $limit = MemoryLimit::decide(ini_get('memory_limit'), $option);
+        } catch (InvalidArgumentException) {
+            $errorOutput->writeln(sprintf(
+                '<error>--memory-limit には 512M、2G、-1（無制限）のような値を指定してください: %s</error>',
+                OutputFormatter::escape((string) $option),
+            ));
+
+            return false;
+        }
+
+        if ($limit === null) {
+            return true;
+        }
+
+        if (@ini_set('memory_limit', $limit) === false) {
+            if ($option === null) {
+                return true;
+            }
+
+            $errorOutput->writeln(sprintf(
+                '<error>--memory-limit の値を設定できませんでした。現在の使用量より大きい値を指定してください: %s</error>',
+                OutputFormatter::escape($option),
+            ));
+
+            return false;
+        }
+
+        // max_memory_limit（PHP 8.5 以降）で下げられても ini_set は成功を返すため、読み直して比べる
+        $actual = ini_get('memory_limit');
+        if (@ini_parse_quantity($actual) === ini_parse_quantity($limit)) {
+            return true;
+        }
+
+        // 下げられた直後は ini_get の値だけが変わり、確保できる量は元の上限のままなので、その値を設定し直す
+        @ini_set('memory_limit', $actual);
+
+        if ($option !== null) {
+            $errorOutput->writeln(sprintf(
+                '<comment>--memory-limit に %s を指定しましたが、PHP の設定により上限は %s になりました。</comment>',
+                OutputFormatter::escape($option),
+                OutputFormatter::escape($actual),
+            ));
+        }
+
+        return true;
     }
 
     private function loadCycleBaseline(string $path, OutputInterface $errorOutput): ?CycleBaseline

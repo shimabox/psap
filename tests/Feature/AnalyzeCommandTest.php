@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psap\Tests\Feature;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psap\Console\AnalyzeCommand;
 use Symfony\Component\Console\Application;
@@ -85,6 +86,21 @@ final class AnalyzeCommandTest extends TestCase
     private const BROKEN_PROJECT = __DIR__ . '/../Fixtures/BrokenProject';
     private const FUNCTION_ONLY_PROJECT = __DIR__ . '/../Fixtures/FunctionOnlyProject';
     private const OUT_OF_SCOPE_PROJECT = __DIR__ . '/../Fixtures/OutOfScopeProject';
+
+    private string $originalMemoryLimit;
+
+    /**
+     * 解析を動かすと memory_limit が変わるため、テストごとに元へ戻す。
+     */
+    protected function setUp(): void
+    {
+        $this->originalMemoryLimit = ini_get('memory_limit');
+    }
+
+    protected function tearDown(): void
+    {
+        ini_set('memory_limit', $this->originalMemoryLimit);
+    }
 
     public function testTextFormatRendersTableAndExitsSuccessfully(): void
     {
@@ -1000,6 +1016,179 @@ final class AnalyzeCommandTest extends TestCase
             ['Fixture\\Cyclic\\A', 'Fixture\\Cyclic\\B'],
             ['Fixture\\Cyclic\\C', 'Fixture\\Cyclic\\D', 'Fixture\\Cyclic\\E'],
         ], $cyclicDecoded['cycles']);
+    }
+
+    /**
+     * @param array<string, string> $options
+     */
+    #[DataProvider('appliedMemoryLimitProvider')]
+    public function testAppliesMemoryLimitAndContinuesAnalysis(string $startLimit, array $options, string $expectedLimit): void
+    {
+        $tester = $this->analyzeFromMemoryLimit($startLimit, $options);
+
+        self::assertSame(Command::SUCCESS, $tester->getStatusCode());
+        self::assertStringContainsString('Files: discovered=12, analyzed=12, excluded=0, skipped=0', $tester->getDisplay());
+        self::assertStringContainsString('Statistics: mean(D)=', $tester->getDisplay());
+        self::assertSame($expectedLimit, ini_get('memory_limit'));
+        self::assertStringNotContainsString('--memory-limit', $tester->getDisplay());
+        self::assertStringNotContainsString('--memory-limit', $tester->getErrorOutput());
+    }
+
+    /**
+     * @return iterable<string, array{string, array<string, string>, string}>
+     */
+    public static function appliedMemoryLimitProvider(): iterable
+    {
+        yield 'raises to the default when omitted' => ['1G', [], '2G'];
+        yield 'keeps a larger limit when omitted' => ['4G', [], '4G'];
+        yield 'keeps unlimited when omitted' => ['-1', [], '-1'];
+        yield 'lowers the limit' => ['4G', ['--memory-limit' => '1G'], '1G'];
+        yield 'removes the limit' => ['1G', ['--memory-limit' => '-1'], '-1'];
+        yield 'accepts a lowercase unit' => ['1G', ['--memory-limit' => '512m'], '512m'];
+        yield 'limits an unlimited process' => ['-1', ['--memory-limit' => '512M'], '512M'];
+        yield 'raises above the default' => ['1G', ['--memory-limit' => '4G'], '4G'];
+    }
+
+    #[DataProvider('invalidMemoryLimitProvider')]
+    public function testInvalidMemoryLimitExitsWithInputErrorCode(string $startLimit, string $value): void
+    {
+        $tester = $this->analyzeFromMemoryLimit($startLimit, ['--memory-limit' => $value]);
+
+        self::assertSame(Command::INVALID, $tester->getStatusCode());
+        self::assertStringContainsString('--memory-limit', $tester->getErrorOutput());
+        self::assertStringContainsString('512M', $tester->getErrorOutput());
+        self::assertStringContainsString('2G', $tester->getErrorOutput());
+        self::assertStringContainsString('-1', $tester->getErrorOutput());
+        self::assertStringEndsWith(': ' . $value . PHP_EOL, $tester->getErrorOutput());
+        self::assertSame($startLimit, ini_get('memory_limit'));
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     */
+    public static function invalidMemoryLimitProvider(): iterable
+    {
+        yield 'not a number' => ['1G', 'abc'];
+        yield 'empty' => ['1G', ''];
+        yield 'out of range' => ['1G', '17179869185G'];
+        yield 'console formatting tag' => ['1G', '</info>'];
+        yield 'trailing space' => ['1G', '-1 '];
+        yield 'leading space' => ['1G', ' 512M'];
+        yield 'not a number in an unlimited process' => ['-1', 'abc'];
+    }
+
+    public function testMemoryLimitBelowCurrentUsageExitsWithInputErrorCode(): void
+    {
+        $tester = $this->analyzeFromMemoryLimit('1G', ['--memory-limit' => '1M']);
+
+        self::assertSame(Command::INVALID, $tester->getStatusCode());
+        self::assertStringContainsString('--memory-limit', $tester->getErrorOutput());
+        self::assertStringContainsString('1M', $tester->getErrorOutput());
+        self::assertSame('1G', ini_get('memory_limit'));
+    }
+
+    /**
+     * @param array<string, string> $options
+     */
+    #[DataProvider('otherInputErrorProvider')]
+    public function testOtherInputErrorsTakePrecedenceOverMemoryLimit(string $path, array $options, string $expectedError): void
+    {
+        $tester = $this->analyzeFromMemoryLimit('1G', $options, $path);
+
+        self::assertSame(Command::INVALID, $tester->getStatusCode());
+        self::assertStringContainsString($expectedError, $tester->getErrorOutput());
+        self::assertStringNotContainsString('--memory-limit', $tester->getDisplay());
+        self::assertStringNotContainsString('--memory-limit', $tester->getErrorOutput());
+        self::assertSame('1G', ini_get('memory_limit'));
+    }
+
+    /**
+     * @return iterable<string, array{string, array<string, string>, string}>
+     */
+    public static function otherInputErrorProvider(): iterable
+    {
+        $missingPath = __DIR__ . '/does-not-exist';
+        $missingBaseline = ['--cycle-baseline' => __DIR__ . '/does-not-exist.json'];
+
+        $missingPathError = '指定されたパスが存在しません';
+        yield 'missing path' => [$missingPath, [], $missingPathError];
+        yield 'missing path with a valid limit' => [$missingPath, ['--memory-limit' => '512M'], $missingPathError];
+        yield 'missing path with an invalid limit' => [$missingPath, ['--memory-limit' => 'abc'], $missingPathError];
+
+        $missingBaselineError = '循環ベースラインを読み込めませんでした';
+        yield 'missing baseline' => [self::SIMPLE_PROJECT, $missingBaseline, $missingBaselineError];
+        yield 'missing baseline with a valid limit' => [
+            self::SIMPLE_PROJECT,
+            [...$missingBaseline, '--memory-limit' => '512M'],
+            $missingBaselineError,
+        ];
+        yield 'missing baseline with an invalid limit' => [
+            self::SIMPLE_PROJECT,
+            [...$missingBaseline, '--memory-limit' => 'abc'],
+            $missingBaselineError,
+        ];
+    }
+
+    /**
+     * @param array<string, string> $options
+     */
+    #[DataProvider('memoryLimitBeforeDiscoveryProvider')]
+    public function testAppliesMemoryLimitBeforeDiscoveringFiles(array $options, string $expectedLimit): void
+    {
+        $tester = $this->analyzeFromMemoryLimit('1G', $options, 'file://' . self::SIMPLE_PROJECT);
+
+        self::assertSame(Command::INVALID, $tester->getStatusCode());
+        self::assertStringContainsString('ディレクトリを読み取れません', $tester->getErrorOutput());
+        self::assertSame($expectedLimit, ini_get('memory_limit'));
+    }
+
+    /**
+     * @return iterable<string, array{array<string, string>, string}>
+     */
+    public static function memoryLimitBeforeDiscoveryProvider(): iterable
+    {
+        yield 'omitted' => [[], '2G'];
+        yield 'specified' => [['--memory-limit' => '512M'], '512M'];
+    }
+
+    public function testRejectsInvalidMemoryLimitBeforeDiscoveringFiles(): void
+    {
+        $tester = $this->analyzeFromMemoryLimit('1G', ['--memory-limit' => 'abc'], 'file://' . self::SIMPLE_PROJECT);
+
+        self::assertSame(Command::INVALID, $tester->getStatusCode());
+        self::assertStringContainsString('--memory-limit', $tester->getErrorOutput());
+        self::assertStringContainsString('abc', $tester->getErrorOutput());
+        self::assertStringNotContainsString('ディレクトリを読み取れません', $tester->getErrorOutput());
+        self::assertSame('1G', ini_get('memory_limit'));
+    }
+
+    public function testMemoryLimitOptionRequiresValue(): void
+    {
+        self::assertTrue((new AnalyzeCommand())->getDefinition()->getOption('memory-limit')->isValueRequired());
+    }
+
+    /**
+     * memory_limit を $startLimit にそろえてから解析する。
+     *
+     * @param array<string, string> $options
+     */
+    private function analyzeFromMemoryLimit(string $startLimit, array $options, string $path = self::SIMPLE_PROJECT): CommandTester
+    {
+        // PHP 8.5 未満では false、8.5 以降の既定（制限なし）では '-1' になる。
+        $maxLimit = ini_get('max_memory_limit');
+        if ($maxLimit !== false && $maxLimit !== '-1') {
+            self::markTestSkipped(sprintf(
+                'max_memory_limit が %s に設定されているため、memory_limit の変化を確認できません。',
+                $maxLimit,
+            ));
+        }
+
+        self::assertNotFalse(ini_set('memory_limit', $startLimit));
+
+        $tester = $this->commandTester();
+        $tester->execute(['paths' => [$path], ...$options], ['capture_stderr_separately' => true]);
+
+        return $tester;
     }
 
     /**
