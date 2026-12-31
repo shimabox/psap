@@ -183,14 +183,10 @@ final class PortalReporter implements ReporterInterface
             $data->componentMetrics,
             static fn (ComponentMetrics $metrics): bool => $metrics->dependencyMetricsEvaluable,
         ));
-        $meanDistance = $data->summary->meanDistance === null
-            ? 'N/A'
-            : sprintf('%.2f', $data->summary->meanDistance);
 
         $rows = '';
         $rows .= $this->statCard('components', (string) count($data->componentMetrics));
         $rows .= $this->statCard('plotted', (string) count($plotted));
-        $rows .= $this->statCard('meanDistance', $meanDistance);
         $rows .= $this->statCard('cycleGroups', (string) count($data->cycles), count($data->cycles) > 0);
         $rows .= $this->statCard(
             'outOfScopeDependencies',
@@ -222,6 +218,8 @@ final class PortalReporter implements ReporterInterface
         }
 
         $html .= '<h3 class="panel-title" data-i18n="worstDistanceHeading">Highest distance from the main sequence</h3>';
+        $html .= '<p class="scope-note" data-i18n="worstDistanceNote">'
+            . 'D is a position relative to the main sequence, not a score.</p>';
         $html .= $this->renderWorstTable($plotted);
         $html .= $this->renderOutOfScope($data->outOfScopeDependencies);
 
@@ -679,7 +677,7 @@ final class PortalReporter implements ReporterInterface
       border: 1px solid var(--grid);
       background: rgb(255 255 255 / 82%);
     }
-    .stat-grid.ledger, .stat-grid.summary { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+    .stat-grid.ledger { grid-template-columns: repeat(5, minmax(0, 1fr)); }
     .stat-grid div { padding: 14px 16px; }
     .stat-grid div + div { border-left: 1px solid var(--grid); }
     .stat-grid dt {
@@ -979,7 +977,6 @@ __PSAP_MERMAID_LICENSE__
           tabSources: 'Sources',
           components: 'Components',
           plotted: 'Plotted',
-          meanDistance: 'Mean D',
           cycleGroups: 'Cycle groups',
           outOfScopeDependencies: 'Outside scope',
           analysisCoverage: 'Analysis coverage',
@@ -991,6 +988,7 @@ __PSAP_MERMAID_LICENSE__
           diagnosticsNotice: 'Analysis notices',
           diagnosticsHint: 'See the Interactive I/A tab for full details.',
           worstDistanceHeading: 'Highest distance from the main sequence',
+          worstDistanceNote: 'D is a position relative to the main sequence, not a score.',
           component: 'Component',
           zone: 'Zone',
           painZone: 'Pain zone',
@@ -1068,7 +1066,6 @@ __PSAP_MERMAID_LICENSE__
           tabSources: '図ソース',
           components: 'コンポーネント',
           plotted: 'プロット',
-          meanDistance: '平均D',
           cycleGroups: '循環グループ',
           outOfScopeDependencies: '解析対象外',
           analysisCoverage: '解析カバレッジ',
@@ -1080,6 +1077,7 @@ __PSAP_MERMAID_LICENSE__
           diagnosticsNotice: '解析上の注意',
           diagnosticsHint: '詳細は「対話型 I/A」タブを参照してください。',
           worstDistanceHeading: '主系列からの距離が大きいコンポーネント',
+          worstDistanceNote: 'Dは点数ではなく、主系列からの位置を表す値です。',
           component: 'コンポーネント',
           zone: 'ゾーン',
           painZone: '苦痛ゾーン',

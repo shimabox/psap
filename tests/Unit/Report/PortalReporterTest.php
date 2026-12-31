@@ -6,6 +6,7 @@ namespace Psap\Tests\Unit\Report;
 
 use JsonException;
 use PHPUnit\Framework\TestCase;
+use Psap\Analyzer\AnalysisCoverage;
 use Psap\Analyzer\ClassInfo;
 use Psap\Analyzer\DependencyKind;
 use Psap\Analyzer\TypeKind;
@@ -30,6 +31,11 @@ use Psap\Report\ReportData;
  */
 final class PortalReporterTest extends TestCase
 {
+    private const string WORST_DISTANCE_HEADING_AND_NOTE =
+        '<h3 class="panel-title" data-i18n="worstDistanceHeading">Highest distance from the main sequence</h3>'
+        . '<p class="scope-note" data-i18n="worstDistanceNote">'
+        . 'D is a position relative to the main sequence, not a score.</p>';
+
     public function testRendersSelfContainedPortalDocument(): void
     {
         $data = $this->simpleData();
@@ -300,10 +306,14 @@ final class PortalReporterTest extends TestCase
         $output = (new PortalReporter())->render($data);
         $overview = $this->overview($output);
 
-        // 統計カード（5枚目）。5列レイアウトへ切り替える
+        // 統計カード（4枚目）。summaryは既定の4列
         self::assertStringContainsString('<dl class="stat-grid summary">', $output);
         self::assertStringContainsString('<dt data-i18n="outOfScopeDependencies">', $overview);
-        self::assertStringContainsString('.stat-grid.ledger, .stat-grid.summary {', $output);
+        self::assertStringContainsString(
+            "\n    .stat-grid.ledger { grid-template-columns: repeat(5, minmax(0, 1fr)); }\n",
+            $output,
+        );
+        self::assertStringNotContainsString('.stat-grid.summary { grid-template-columns: repeat(5', $output);
 
         // 全体サマリと Interactive I/A タブへの案内
         self::assertStringContainsString('data-i18n="outOfScopeHeading"', $overview);
@@ -333,6 +343,137 @@ final class PortalReporterTest extends TestCase
         // 0件のときはグループ表もコンポーネント別も出さない
         self::assertStringNotContainsString('data-i18n="outOfScopeNamespace"', $overview);
         self::assertStringNotContainsString('data-i18n="outOfScopeComponentsHeading"', $overview);
+    }
+
+    public function testOverviewSummaryShowsFourCardsInOrder(): void
+    {
+        $overview = $this->overview((new PortalReporter())->render($this->distinctCardData()));
+
+        self::assertStringContainsString(
+            '<dl class="stat-grid summary">'
+            . '<div><dt data-i18n="components">components</dt><dd>4</dd></div>'
+            . '<div><dt data-i18n="plotted">plotted</dt><dd>3</dd></div>'
+            . '<div><dt data-i18n="cycleGroups">cycleGroups</dt><dd class="alert">1</dd></div>'
+            . '<div><dt data-i18n="outOfScopeDependencies">outOfScopeDependencies</dt><dd>5</dd></div>'
+            . '</dl>',
+            $overview,
+        );
+        self::assertStringNotContainsString('data-i18n="meanDistance"', $overview);
+    }
+
+    public function testOverviewCoverageLedgerKeepsFiveCards(): void
+    {
+        $overview = $this->overview((new PortalReporter())->render($this->distinctCardData()));
+
+        self::assertStringContainsString(
+            '<dl class="stat-grid ledger">'
+            . '<div><dt data-i18n="discoveredFiles">discoveredFiles</dt><dd>10</dd></div>'
+            . '<div><dt data-i18n="selectedFiles">selectedFiles</dt><dd>8</dd></div>'
+            . '<div><dt data-i18n="analyzedFiles">analyzedFiles</dt><dd>7</dd></div>'
+            . '<div><dt data-i18n="excludedFiles">excludedFiles</dt><dd>2</dd></div>'
+            . '<div><dt data-i18n="skippedFiles">skippedFiles</dt><dd class="alert">1</dd></div>'
+            . '</dl>',
+            $overview,
+        );
+    }
+
+    public function testOverviewSummaryShowsFourCardsWhenMetricsAreNotEvaluable(): void
+    {
+        $overview = $this->overview((new PortalReporter())->render($this->notEvaluableData()));
+
+        self::assertStringContainsString(
+            '<dl class="stat-grid summary">'
+            . '<div><dt data-i18n="components">components</dt><dd>1</dd></div>'
+            . '<div><dt data-i18n="plotted">plotted</dt><dd>0</dd></div>'
+            . '<div><dt data-i18n="cycleGroups">cycleGroups</dt><dd>0</dd></div>'
+            . '<div><dt data-i18n="outOfScopeDependencies">outOfScopeDependencies</dt><dd>0</dd></div>'
+            . '</dl>',
+            $overview,
+        );
+        self::assertStringNotContainsString('N/A', $overview);
+    }
+
+    public function testStatGridUsesFiveColumnsOnlyForLedgerAndTwoOnNarrowScreens(): void
+    {
+        $output = (new PortalReporter())->render($this->simpleData());
+
+        // 次の行まで含めて、5列の指定がメディアクエリより前にあることも確かめる
+        self::assertStringContainsString(
+            "\n    .stat-grid.ledger { grid-template-columns: repeat(5, minmax(0, 1fr)); }\n"
+            . "    .stat-grid div { padding: 14px 16px; }\n",
+            $output,
+        );
+        self::assertStringContainsString(
+            "\n    .stat-grid {\n"
+            . "      display: grid;\n"
+            . "      grid-template-columns: repeat(4, minmax(0, 1fr));\n",
+            $output,
+        );
+        self::assertStringContainsString(
+            "\n    @media (max-width: 820px) {\n"
+            . "      .masthead { grid-template-columns: 1fr; }\n"
+            . '      .stat-grid, .stat-grid.ledger, .stat-grid.summary'
+            . " { grid-template-columns: repeat(2, minmax(0, 1fr)); }\n",
+            $output,
+        );
+        self::assertSame(1, substr_count($output, '.stat-grid.summary'));
+    }
+
+    /**
+     * @throws JsonException
+     */
+    public function testEmbeddedSummaryKeepsMeanDistance(): void
+    {
+        $reporter = new PortalReporter();
+
+        self::assertSame(
+            ['componentCount' => 4, 'plottedCount' => 3, 'meanDistance' => 0.1667, 'cycleGroupCount' => 1],
+            $this->payload($reporter->render($this->distinctCardData()))['summary'],
+        );
+        self::assertSame(
+            ['componentCount' => 1, 'plottedCount' => 0, 'meanDistance' => null, 'cycleGroupCount' => 0],
+            $this->payload($reporter->render($this->notEvaluableData()))['summary'],
+        );
+    }
+
+    public function testWorstDistanceNoteSitsBetweenHeadingAndTable(): void
+    {
+        $overview = $this->overview((new PortalReporter())->render($this->distinctCardData()));
+
+        self::assertStringContainsString(
+            self::WORST_DISTANCE_HEADING_AND_NOTE . '<div class="table-wrap">',
+            $overview,
+        );
+    }
+
+    public function testWorstDistanceNoteIsShownWithoutEvaluableComponents(): void
+    {
+        $noComponents = new ReportData(componentMetrics: [], summary: MetricsSummary::from([]), warnings: []);
+
+        foreach ([$this->notEvaluableData(), $noComponents] as $data) {
+            self::assertStringContainsString(
+                self::WORST_DISTANCE_HEADING_AND_NOTE . '<p class="empty" data-i18n="noComponents">',
+                $this->overview((new PortalReporter())->render($data)),
+            );
+        }
+    }
+
+    public function testDictionariesHaveWorstDistanceNoteButNoMeanDistance(): void
+    {
+        [$en, $ja] = $this->dictionaries((new PortalReporter())->render($this->simpleData()));
+
+        self::assertStringContainsString(
+            "\n          worstDistanceNote: 'D is a position relative to the main sequence, not a score.',\n",
+            $en,
+        );
+        self::assertStringContainsString(
+            "\n          worstDistanceNote: 'Dは点数ではなく、主系列からの位置を表す値です。',\n",
+            $ja,
+        );
+        foreach ([$en, $ja] as $dictionary) {
+            self::assertStringContainsString("worstDistanceHeading: '", $dictionary);
+            self::assertStringNotContainsString("meanDistance: '", $dictionary);
+        }
     }
 
     public function testOutOfScopeSectionEscapesSourceLocationsAndDependencyKinds(): void
@@ -480,6 +621,82 @@ final class PortalReporterTest extends TestCase
             [],
             outOfScopeDependencies: new OutOfScopeDependencyReport($groups, $components),
         );
+    }
+
+    /**
+     * ポータル自身の英語と日本語の辞書を取り出す（埋め込んだ I/A レポートの辞書は含めない）。
+     *
+     * @return array{string, string}
+     */
+    private function dictionaries(string $output): array
+    {
+        $portal = $this->removeBetween($output, 'srcdoc="', '"');
+        $matched = preg_match('/\n      const messages = \{\n(.*?)\n      \};\n/s', $portal, $matches);
+        if ($matched !== 1) {
+            self::fail('i18n 辞書が見つかりませんでした。');
+        }
+
+        $blocks = preg_split('/\n        ja: \{\n/', $matches[1]);
+        if ($blocks === false || count($blocks) !== 2) {
+            self::fail('en / ja の辞書に分割できませんでした。');
+        }
+
+        return [$blocks[0], $blocks[1]];
+    }
+
+    /**
+     * 取り違えを検出できるよう、統計カードの値がすべて異なるデータ。
+     *
+     * 解析対象外依存は、重複を除いたクラス数が5、名前空間数が4、
+     * コンポーネント別のクラス数の単純合計が7になる。
+     */
+    private function distinctCardData(): ReportData
+    {
+        $metrics = [
+            $this->metrics('App\\Domain', 0.9, 0.0, 0.1),
+            $this->metrics('App\\Infra', 0.8, 0.0, 0.2),
+            $this->metrics('App\\Http', 0.2, 1.0, 0.2),
+            $this->metrics('App\\Console', 0.1, 0.0, 0.9, evaluable: false),
+        ];
+
+        return new ReportData(
+            $metrics,
+            MetricsSummary::from($metrics),
+            [],
+            [['App\\Domain', 'App\\Infra']],
+            new DependencyGraph(
+                ['App\\Domain', 'App\\Infra', 'App\\Http', 'App\\Console'],
+                [['App\\Domain', 'App\\Infra'], ['App\\Infra', 'App\\Domain']],
+            ),
+            analysisCoverage: new AnalysisCoverage(10, 8, 7, 2, 1),
+            outOfScopeDependencies: new OutOfScopeDependencyReport(
+                groups: [
+                    new OutOfScopeDependencyGroup('Vendor\\Alpha', ['Vendor\\Alpha\\One', 'Vendor\\Alpha\\Two'], ['App\\Domain\\Order', 'App\\Infra\\Repository'], []),
+                    new OutOfScopeDependencyGroup('Vendor\\Beta', ['Vendor\\Beta\\One'], ['App\\Domain\\Order'], []),
+                    new OutOfScopeDependencyGroup('Vendor\\Delta', ['Vendor\\Delta\\One'], ['App\\Infra\\Repository'], []),
+                    new OutOfScopeDependencyGroup('Vendor\\Gamma', ['Vendor\\Gamma\\One'], ['App\\Domain\\Order', 'App\\Infra\\Repository'], []),
+                ],
+                components: [
+                    new OutOfScopeDependencyComponent('App\\Domain', [
+                        new OutOfScopeDependencyGroup('Vendor\\Alpha', ['Vendor\\Alpha\\One', 'Vendor\\Alpha\\Two'], ['App\\Domain\\Order'], []),
+                        new OutOfScopeDependencyGroup('Vendor\\Beta', ['Vendor\\Beta\\One'], ['App\\Domain\\Order'], []),
+                        new OutOfScopeDependencyGroup('Vendor\\Gamma', ['Vendor\\Gamma\\One'], ['App\\Domain\\Order'], []),
+                    ]),
+                    new OutOfScopeDependencyComponent('App\\Infra', [
+                        new OutOfScopeDependencyGroup('Vendor\\Alpha', ['Vendor\\Alpha\\One'], ['App\\Infra\\Repository'], []),
+                        new OutOfScopeDependencyGroup('Vendor\\Delta', ['Vendor\\Delta\\One'], ['App\\Infra\\Repository'], []),
+                        new OutOfScopeDependencyGroup('Vendor\\Gamma', ['Vendor\\Gamma\\One'], ['App\\Infra\\Repository'], []),
+                    ]),
+                ],
+            ),
+        );
+    }
+
+    private function notEvaluableData(): ReportData
+    {
+        $metrics = [$this->metrics('App', 0.0, 0.5, 0.5, evaluable: false)];
+
+        return new ReportData($metrics, MetricsSummary::from($metrics), []);
     }
 
     private function simpleData(): ReportData
