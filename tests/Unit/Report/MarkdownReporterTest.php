@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psap\Tests\Unit\Report;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psap\Analyzer\AnalysisCoverage;
 use Psap\Analyzer\ClassInfo;
@@ -133,11 +134,66 @@ final class MarkdownReporterTest extends TestCase
 
         $output = (new MarkdownReporter())->render($data);
 
-        self::assertStringContainsString('No circular dependencies or SAP zone violations were detected.', $output);
+        self::assertStringContainsString('No circular dependencies or SAP zone matches were detected.', $output);
         self::assertStringContainsString('| `App` | 1 | N/A | N/A | N/A | 0.50 | N/A |  |', $output);
         self::assertStringContainsString('Mean D and variance D are not evaluable.', $output);
         self::assertStringNotContainsString('## Circular Dependencies', $output);
         self::assertStringNotContainsString('## Dependency Hotspots', $output);
+    }
+
+    public function testStatesWhenNoPrioritiesExistForEvaluableMetrics(): void
+    {
+        $output = (new MarkdownReporter())->render($this->priorityData(Zone::None, cyclic: false));
+
+        self::assertStringContainsString(
+            "## Review Priorities\n\nNo circular dependencies or SAP zone matches were detected.\n",
+            $output,
+        );
+        self::assertStringNotContainsString('violations', $output);
+    }
+
+    /**
+     * @param list<string> $expected
+     */
+    #[DataProvider('priorityProvider')]
+    public function testOmitsTheNoPrioritiesStatementWhenAnyPriorityExists(
+        Zone $infraZone,
+        bool $cyclic,
+        array $expected,
+    ): void {
+        $output = (new MarkdownReporter())->render($this->priorityData($infraZone, $cyclic));
+
+        self::assertStringNotContainsString('No circular dependencies or SAP zone', $output);
+        foreach ($expected as $text) {
+            self::assertStringContainsString($text, $output);
+        }
+    }
+
+    /** @return iterable<string, array{Zone, bool, list<string>}> */
+    public static function priorityProvider(): iterable
+    {
+        yield 'cycle only' => [Zone::None, true, ['Review 1 circular dependency group.']];
+        yield 'pain zone only' => [Zone::Pain, false, ['in the pain zone']];
+        yield 'uselessness zone only' => [Zone::Useless, false, ['in the uselessness zone']];
+        yield 'cycle and pain zone' => [
+            Zone::Pain,
+            true,
+            ['Review 1 circular dependency group.', 'in the pain zone'],
+        ];
+    }
+
+    public function testOmitsTheNoPrioritiesStatementWhenOnlyANewCycleExists(): void
+    {
+        $output = (new MarkdownReporter())->render($this->priorityData(
+            Zone::None,
+            cyclic: true,
+            comparison: new CycleBaselineComparison([['App\\Domain', 'App\\Infra']], []),
+        ));
+
+        self::assertStringNotContainsString('No circular dependencies or SAP zone', $output);
+        self::assertStringContainsString('New cycle not present in the baseline', $output);
+        // 新しい循環があるときは、循環の件数の項目を出さない
+        self::assertStringNotContainsString('Review 1 circular dependency group.', $output);
     }
 
     public function testRendersStructuredDiagnosticsInEnglish(): void
@@ -492,6 +548,29 @@ final class MarkdownReporterTest extends TestCase
 
         self::assertStringNotContainsString('| Component | Classes |', $section);
         self::assertStringContainsString("| `Vendor\\Ns01` | 1 | 1 |\n\nRun with ", $section);
+    }
+
+    private function priorityData(
+        Zone $infraZone,
+        bool $cyclic,
+        ?CycleBaselineComparison $comparison = null,
+    ): ReportData {
+        $metrics = [
+            $this->metrics('App\\Domain', 1, 1, 0.5, 0.0, 0.5, Zone::None, 'App\\Domain\\Order'),
+            $this->metrics('App\\Infra', 1, 1, 0.5, 0.0, 0.5, $infraZone, 'App\\Infra\\Repository'),
+        ];
+
+        return new ReportData(
+            componentMetrics: $metrics,
+            summary: MetricsSummary::from($metrics),
+            warnings: [],
+            cycles: $cyclic ? [['App\\Domain', 'App\\Infra']] : [],
+            dependencyGraph: new DependencyGraph(
+                ['App\\Domain', 'App\\Infra'],
+                $cyclic ? [['App\\Domain', 'App\\Infra'], ['App\\Infra', 'App\\Domain']] : [],
+            ),
+            cycleBaselineComparison: $comparison,
+        );
     }
 
     private function renderOutOfScopeSection(MarkdownReporter $reporter, OutOfScopeDependencyReport $report): string

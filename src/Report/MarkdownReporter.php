@@ -140,7 +140,7 @@ final class MarkdownReporter implements ReporterInterface
         }
 
         if ($priorityCount === 0) {
-            $lines[] = 'No circular dependencies or SAP zone violations were detected.';
+            $lines[] = 'No circular dependencies or SAP zone matches were detected.';
         }
 
         $lines[] = '';
