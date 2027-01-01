@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psap\Tests\Unit\Report;
 
 use JsonException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psap\Analyzer\AnalysisCoverage;
 use Psap\Analyzer\ClassInfo;
@@ -37,6 +38,10 @@ use Psap\Report\ReportData;
  *     abstractness: float,
  *     distance: float|null,
  *     zone: string|null,
+ *     exposedTypeCount: int|null,
+ *     exposedAbstractness: float|int|null,
+ *     exposedDistance: float|int|null,
+ *     exposedZone: string|null,
  *     classes: list<array{fqcn: string, kind: string}>
  * }
  * @phpstan-type HtmlCycle array{
@@ -475,6 +480,133 @@ final class HtmlReporterTest extends TestCase
     /**
      * @throws JsonException
      */
+    public function testEmbedsExposedAbstractnessBetweenZoneAndClasses(): void
+    {
+        $metrics = [
+            $this->metrics(
+                'App\\Pain',
+                0.0,
+                0.5,
+                0.5,
+                ca: 2,
+                exposedTypeCount: 3,
+                exposedAbstractness: 1 / 3,
+                exposedDistance: 2 / 3,
+                exposedZone: Zone::Pain,
+            ),
+            $this->metrics(
+                'App\\Useless',
+                0.9,
+                0.0,
+                0.1,
+                ca: 1,
+                ce: 9,
+                exposedTypeCount: 1,
+                exposedAbstractness: 1.0,
+                exposedDistance: 0.9,
+                exposedZone: Zone::Useless,
+            ),
+            $this->metrics(
+                'App\\NoZone',
+                0.0,
+                0.0,
+                1.0,
+                ca: 1,
+                exposedTypeCount: 1,
+                exposedAbstractness: 1.0,
+                exposedDistance: 0.0,
+                exposedZone: Zone::None,
+            ),
+            $this->metrics('App\\Unreferenced', 1.0, 0.0, 0.0, ce: 1),
+            $this->metrics('App\\Single', 0.0, 0.25, 0.75, evaluable: false),
+        ];
+
+        $payload = $this->payload((new HtmlReporter())->render(new ReportData($metrics, MetricsSummary::from($metrics), [])));
+
+        self::assertSame([
+            'name', 'classCount', 'metricsEvaluable', 'ca', 'ce', 'instability', 'abstractness', 'distance', 'zone',
+            'exposedTypeCount', 'exposedAbstractness', 'exposedDistance', 'exposedZone', 'classes',
+        ], array_keys($payload['components'][0]));
+        self::assertEquals([
+            [3, 0.3333, 0.6667, 'pain'],
+            [1, 1.0, 0.9, 'useless'],
+            [1, 1.0, 0.0, null],
+            [0, null, null, null],
+            [null, null, null, null],
+        ], array_map(static fn (array $component): array => [
+            $component['exposedTypeCount'],
+            $component['exposedAbstractness'],
+            $component['exposedDistance'],
+            $component['exposedZone'],
+        ], $payload['components']));
+        // assertEquals は 0 と null を区別しないので、件数だけは型まで確かめる
+        self::assertSame([3, 1, 1, 0, null], array_column($payload['components'], 'exposedTypeCount'));
+        self::assertNull($payload['components'][3]['exposedAbstractness']);
+        self::assertNull($payload['components'][3]['exposedDistance']);
+        self::assertNotNull($payload['components'][2]['exposedDistance']);
+    }
+
+    #[DataProvider('exposedMessageProvider')]
+    public function testHasExposedAbstractnessMessagesInBothLanguages(string $key, string $en, string $ja): void
+    {
+        $output = (new HtmlReporter())->render(new ReportData([], MetricsSummary::from([]), []));
+        $start = strpos($output, "\n      const messages = {\n");
+        self::assertNotFalse($start);
+        $end = strpos($output, "\n      };\n", $start);
+        self::assertNotFalse($end);
+        $blocks = explode("\n        ja: {\n", substr($output, $start, $end - $start));
+        self::assertCount(2, $blocks);
+
+        self::assertStringContainsString(sprintf("\n          %s: '%s',\n", $key, $en), $blocks[0]);
+        self::assertStringContainsString(sprintf("\n          %s: '%s',\n", $key, $ja), $blocks[1]);
+    }
+
+    /**
+     * @return iterable<string, array{string, string, string}>
+     */
+    public static function exposedMessageProvider(): iterable
+    {
+        $messages = [
+            ['exposedTypes', 'Exposed types', '見える型'],
+            ['exposedA', 'Exposed A', '見える型のA'],
+            ['exposedD', 'Exposed D', '見える型のD'],
+            ['metricExposedTypesName', 'Exposed types', '利用元から見える型'],
+            [
+                'metricExposedTypesHelp',
+                'Types referenced from other components / all types in this component.',
+                'ほかのコンポーネントから参照されている型の数 / このコンポーネントの総型数です。',
+            ],
+            ['metricExposedAName', 'Exposed abstractness', '利用元から見える抽象度'],
+            [
+                'metricExposedAHelp',
+                'Interfaces, abstract classes and enums / exposed types. This value is separate from abstractness (A).'
+                    . ' N/A when no type is referenced from other components.',
+                '利用元から見える型のうち、インターフェース、抽象クラス、enumの割合です。抽象度 (A) とは別の値です。'
+                    . 'ほかのコンポーネントから参照されている型がなければN/Aです。',
+            ],
+            ['metricExposedDName', 'Distance by exposed abstractness', '利用元から見える抽象度での主系列からの距離'],
+            [
+                'metricExposedDHelp',
+                '|Exposed A + I - 1|. Exposed A is separate from abstractness (A).'
+                    . ' N/A when no type is referenced from other components.',
+                '|利用元から見える抽象度 + I - 1|。利用元から見える抽象度は、抽象度 (A) とは別の値です。'
+                    . 'ほかのコンポーネントから参照されている型がなければN/Aです。',
+            ],
+            ['exposedZone', 'Zone by exposed types: {zone}', '利用元から見える型での判定: {zone}'],
+            [
+                'exposedWiringIgnored',
+                'References from wiring classes are not counted (--ignore-wiring).',
+                'DIコンテナへの登録を担うクラスからの参照は数えていません（--ignore-wiring）。',
+            ],
+        ];
+        foreach ($messages as $message) {
+            yield $message[0] => $message;
+        }
+    }
+
+    /**
+     * @throws JsonException
+     */
     public function testKeepsOverlappingAndBoundaryPointsWithoutClamping(): void
     {
         $metrics = [
@@ -592,6 +724,10 @@ final class HtmlReporterTest extends TestCase
         int $ce = 0,
         array $classInfos = [],
         bool $evaluable = true,
+        int $exposedTypeCount = 0,
+        ?float $exposedAbstractness = null,
+        ?float $exposedDistance = null,
+        ?Zone $exposedZone = null,
     ): ComponentMetrics {
         return new ComponentMetrics(
             component: new Component($name, $classInfos),
@@ -602,6 +738,10 @@ final class HtmlReporterTest extends TestCase
             distance: $distance,
             zone: Zone::determine($instability, $abstractness),
             dependencyMetricsEvaluable: $evaluable,
+            exposedTypeCount: $exposedTypeCount,
+            exposedAbstractness: $exposedAbstractness,
+            exposedDistance: $exposedDistance,
+            exposedZone: $exposedZone,
         );
     }
 }
