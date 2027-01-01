@@ -49,6 +49,7 @@ final class MarkdownReporter implements ReporterInterface
             ...$this->dependencyHotspots($data),
             ...$this->outOfScopeDependencies($data),
             ...$this->metrics($data),
+            ...$this->exposedAbstractness($data),
             ...$this->diagnostics($data),
             ...$this->warnings($data),
             ...$this->interpretationNotes($data),
@@ -591,11 +592,7 @@ final class MarkdownReporter implements ReporterInterface
                 $evaluable ? $this->decimal($metrics->instability) : 'N/A',
                 $this->decimal($metrics->abstractness),
                 $evaluable ? $this->decimal($metrics->distance) : 'N/A',
-                match ($metrics->zone) {
-                    Zone::None => '',
-                    Zone::Pain => 'pain',
-                    Zone::Useless => 'uselessness',
-                },
+                $this->zone($metrics->zone),
             );
         }
         $lines[] = '';
@@ -609,6 +606,79 @@ final class MarkdownReporter implements ReporterInterface
         $lines[] = '';
 
         return $lines;
+    }
+
+    /**
+     * 利用元から見える抽象度。出すコンポーネントがなければ、節ごと出さない。
+     *
+     * @return list<string>
+     */
+    private function exposedAbstractness(ReportData $data): array
+    {
+        $visibleMetrics = $this->exposedMetrics($data);
+        if ($visibleMetrics === []) {
+            return [];
+        }
+
+        $description = 'Only types referenced from other components are counted. Interfaces, abstract classes and enums count as abstract. This value is separate from A.';
+        if (!$this->verbose) {
+            $description .= ' Listed components are those whose zone differs.';
+        }
+        if ($data->ignoreWiring) {
+            $description .= ' References from wiring classes are not counted (--ignore-wiring).';
+        }
+
+        $lines = [
+            '## Exposed Abstractness',
+            '',
+            $description,
+            '',
+            '| Component | Exposed types | Exposed A | Exposed D | Zone | Exposed zone |',
+            '|---|---:|---:|---:|---|---|',
+        ];
+        foreach ($visibleMetrics as $metrics) {
+            $lines[] = sprintf(
+                '| %s | %s | %s | %s | %s | %s |',
+                $this->code($metrics->component->name),
+                $metrics->dependencyMetricsEvaluable
+                    ? sprintf('%d of %d', $metrics->exposedTypeCount, count($metrics->component->classInfos))
+                    : 'N/A',
+                $metrics->exposedAbstractness === null ? 'N/A' : $this->decimal($metrics->exposedAbstractness),
+                $metrics->exposedDistance === null ? 'N/A' : $this->decimal($metrics->exposedDistance),
+                $this->zone($metrics->zone),
+                $metrics->exposedZone === null ? 'N/A' : $this->zone($metrics->exposedZone),
+            );
+        }
+        $lines[] = '';
+
+        return $lines;
+    }
+
+    /**
+     * 利用元から見える抽象度を出すコンポーネント。通常はゾーンが食い違うもののみ、verbose では全件。
+     *
+     * @return list<ComponentMetrics>
+     */
+    private function exposedMetrics(ReportData $data): array
+    {
+        if ($this->verbose) {
+            return $data->componentMetrics;
+        }
+
+        return array_values(array_filter(
+            $data->componentMetrics,
+            static fn (ComponentMetrics $metrics): bool => $metrics->exposedZone !== null
+                && $metrics->exposedZone !== $metrics->zone,
+        ));
+    }
+
+    private function zone(Zone $zone): string
+    {
+        return match ($zone) {
+            Zone::None => '',
+            Zone::Pain => 'pain',
+            Zone::Useless => 'uselessness',
+        };
     }
 
     /** @return list<string> */
@@ -662,6 +732,9 @@ final class MarkdownReporter implements ReporterInterface
         ];
         if ($data->needsWiringNote()) {
             $lines[] = '- A wiring class registers implementations in a DI container. psap detects one by a known base class such as a Laravel ServiceProvider, or by --composition-root. This is a label, not a judgement of the dependency. Ca, Ce, I, A and D always include these dependencies.';
+        }
+        if ($this->exposedMetrics($data) !== []) {
+            $lines[] = '- Exposed abstractness does not see references from code outside the analysis scope. It does not change A, D, zones, --threshold or the exit code.';
         }
 
         return $lines;

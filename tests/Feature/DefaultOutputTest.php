@@ -53,9 +53,10 @@ final class DefaultOutputTest extends TestCase
         foreach (['CyclicProject', 'WeightedCycleProject'] as $project) {
             yield $project . ' text' => [$project, 'text', $normal, 'text.txt'];
             yield $project . ' text -v' => [$project, 'text', $verbose, 'text-verbose.txt'];
-            // -v で増えるのは解析対象外依存の詳細だけで、この2つのフィクスチャは0件なので、どちらも同じ出力になる
+            // -v で増えるのは、解析対象外依存の詳細と、利用元から見える抽象度の節とその注記。
+            // この2つのフィクスチャは解析対象外依存が0件なので、後のほうだけが増える
             yield $project . ' markdown' => [$project, 'markdown', $normal, 'markdown.md'];
-            yield $project . ' markdown -v' => [$project, 'markdown', $verbose, 'markdown.md'];
+            yield $project . ' markdown -v' => [$project, 'markdown', $verbose, 'markdown-verbose.md'];
             yield $project . ' mermaid' => [$project, 'mermaid', $normal, 'mermaid.mmd'];
             yield $project . ' plantuml' => [$project, 'plantuml', $normal, 'plantuml.puml'];
         }
