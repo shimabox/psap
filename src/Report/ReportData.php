@@ -67,8 +67,10 @@ final readonly class ReportData
      * @param list<Diagnostic> $diagnostics 機械可読な構造化診断
      * @param DependencyGraph|null $cycleGraph 循環の検出に使ったグラフ（未指定なら依存の全体と同じ）
      * @param list<string> $wiringClasses DIコンテナへの登録を担うクラスの FQCN
-     * @param bool $ignoreWiring 循環の検出から $wiringClasses からの依存を除いたか
+     * @param bool $ignoreWiring 循環の検出と、利用元から見える抽象度から、$wiringClasses からの依存を除いたか
      * @param list<string> $compositionRoots DIコンテナへの登録を担うクラスとして名指しされた型の FQCN
+     * @param list<string> $enumBases クラスで作ったenumの基底クラスとして名指しされた型の FQCN
+     * @param list<string> $classEnums クラスで作ったenumの FQCN。参照されていないものも含む
      */
     public function __construct(
         public array $componentMetrics,
@@ -88,6 +90,8 @@ final readonly class ReportData
         public array $wiringClasses = [],
         public bool $ignoreWiring = false,
         public array $compositionRoots = [],
+        public array $enumBases = [],
+        public array $classEnums = [],
     ) {
         $components = array_map(
             static fn (ComponentMetrics $metrics): Component => $metrics->component,

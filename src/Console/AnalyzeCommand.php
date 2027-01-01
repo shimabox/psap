@@ -21,7 +21,9 @@ use Psap\Diagnostic\DiagnosticAction;
 use Psap\Diagnostic\DiagnosticCode;
 use Psap\Diagnostic\DiagnosticFormatter;
 use Psap\Diagnostic\DiagnosticSeverity;
+use Psap\Metrics\ClassEnumClassifier;
 use Psap\Metrics\ComponentMetrics;
+use Psap\Metrics\ExposedAbstractnessCalculator;
 use Psap\Metrics\MetricsCalculator;
 use Psap\Metrics\MetricsSummary;
 use Psap\Report\HtmlReporter;
@@ -52,7 +54,7 @@ use Symfony\Component\Console\Output\OutputInterface;
  *   0 = 正常終了
  *   1 = --threshold で指定した D 値を超えるコンポーネントがあった、
  *       または --fail-on-cycle 指定時に循環依存（ADP違反）が見つかった
- *   2 = 入力エラー（存在しないパス、未知の --format、不正な --memory-limit や --composition-root）
+ *   2 = 入力エラー（存在しないパス、未知の --format、不正な --memory-limit や --composition-root や --enum-base）
  */
 #[AsCommand(name: 'analyze', description: 'PHP コードベースの SAP メトリクス（Ca/Ce/I/A/D）を計測する')]
 final class AnalyzeCommand extends Command
@@ -119,7 +121,7 @@ final class AnalyzeCommand extends Command
                 'ignore-wiring',
                 null,
                 InputOption::VALUE_NONE,
-                'DIコンテナへの登録を担うクラス（ServiceProvider など）からの依存を、循環の検出から除く',
+                'DIコンテナへの登録を担うクラス（ServiceProvider など）からの依存を、循環の検出と、利用元から見える抽象度から除く',
             )
             ->addOption(
                 'composition-root',
@@ -138,6 +140,12 @@ final class AnalyzeCommand extends Command
                 null,
                 InputOption::VALUE_REQUIRED,
                 '解析に使うメモリの上限（例: 512M、2G。無制限は --memory-limit=-1）。省略時は、2G 未満なら 2G まで引き上げる',
+            )
+            ->addOption(
+                'enum-base',
+                null,
+                InputOption::VALUE_REQUIRED | InputOption::VALUE_IS_ARRAY,
+                'クラスで作ったenumの基底クラスとして扱う型の FQCN（継承したクラスも含む。複数指定可）',
             );
     }
 
@@ -236,8 +244,20 @@ final class AnalyzeCommand extends Command
 
         /** @var list<string> $compositionRootOption */
         $compositionRootOption = $input->getOption('composition-root');
-        $compositionRoots = $this->parseCompositionRoots($compositionRootOption, $errorOutput);
+        $compositionRoots = $this->parseTypeNames(
+            '--composition-root',
+            'App\Support\BaseProvider',
+            $compositionRootOption,
+            $errorOutput,
+        );
         if ($compositionRoots === null) {
+            return Command::INVALID;
+        }
+
+        /** @var list<string> $enumBaseOption */
+        $enumBaseOption = $input->getOption('enum-base');
+        $enumBases = $this->parseTypeNames('--enum-base', 'App\Support\BaseEnum', $enumBaseOption, $errorOutput);
+        if ($enumBases === null) {
             return Command::INVALID;
         }
 
@@ -268,11 +288,14 @@ final class AnalyzeCommand extends Command
         $componentMetrics = (new MetricsCalculator())->calculate($components);
         $summary = MetricsSummary::from($componentMetrics);
         $dependencyGraph = DependencyGraph::fromComponents($components);
-        $wiringClassifier = new WiringClassifier(
-            InheritanceMap::fromClassInfos($analysisResult->classInfos),
-            $compositionRoots,
-        );
+        $inheritance = InheritanceMap::fromClassInfos($analysisResult->classInfos);
+        $wiringClassifier = new WiringClassifier($inheritance, $compositionRoots);
         $wiringClasses = $wiringClassifier->wiringClasses($analysisResult->classInfos);
+        $classEnumClassifier = new ClassEnumClassifier($inheritance, $enumBases);
+        $componentMetrics = (new ExposedAbstractnessCalculator(
+            $classEnumClassifier,
+            $ignoreWiring ? $wiringClasses : [],
+        ))->calculate($componentMetrics);
         $cycleGraph = $ignoreWiring
             ? $dependencyGraph->withoutClassDependenciesFrom($wiringClasses)
             : $dependencyGraph;
@@ -284,6 +307,12 @@ final class AnalyzeCommand extends Command
             foreach ($wiringClassifier->unmatchedCompositionRoots($analysisResult->classInfos) as $unmatched) {
                 $errorOutput->writeln(sprintf(
                     '<comment>--composition-root に当たる型が見つかりませんでした: %s</comment>',
+                    OutputFormatter::escape($unmatched),
+                ));
+            }
+            foreach ($classEnumClassifier->unmatchedEnumBases($analysisResult->classInfos) as $unmatched) {
+                $errorOutput->writeln(sprintf(
+                    '<comment>--enum-base に当たる型が見つかりませんでした: %s</comment>',
                     OutputFormatter::escape($unmatched),
                 ));
             }
@@ -367,6 +396,8 @@ final class AnalyzeCommand extends Command
             wiringClasses: $wiringClasses,
             ignoreWiring: $ignoreWiring,
             compositionRoots: $compositionRoots,
+            enumBases: $enumBases,
+            classEnums: $classEnumClassifier->classEnums($analysisResult->classInfos),
         );
 
         // 図には文を書けないので、除いたことを標準エラーで知らせる
@@ -439,15 +470,17 @@ final class AnalyzeCommand extends Command
     }
 
     /**
-     * --composition-root の値から、先頭の `\` と、大文字小文字だけが違う重複を除く（最初の表記を残す）。
+     * 型を名指しするオプションの値から、先頭の `\` と、大文字小文字だけが違う重複を除く（最初の表記を残す）。
      * PHP の名前か UTF-8 として正しくない値があれば、エラーを出して null を返す。
      *
+     * @param string $option エラー文に出すオプション名
+     * @param string $example エラー文に出す FQCN の例
      * @param list<string> $values
      * @return list<string>|null
      */
-    private function parseCompositionRoots(array $values, OutputInterface $errorOutput): ?array
+    private function parseTypeNames(string $option, string $example, array $values, OutputInterface $errorOutput): ?array
     {
-        $roots = [];
+        $names = [];
         foreach ($values as $value) {
             $label = '[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*';
             // 末尾の改行を見逃さないよう、$ ではなく \z で終わりを確かめる。
@@ -457,17 +490,19 @@ final class AnalyzeCommand extends Command
                 || preg_match('//u', $value) !== 1
             ) {
                 $errorOutput->writeln(sprintf(
-                    '<error>--composition-root には型の FQCN（例: App\Support\BaseProvider）を指定してください: %s</error>',
+                    '<error>%s には型の FQCN（例: %s）を指定してください: %s</error>',
+                    $option,
+                    $example,
                     OutputFormatter::escape($value),
                 ));
 
                 return null;
             }
 
-            $roots[strtolower($matches[1])] ??= $matches[1];
+            $names[strtolower($matches[1])] ??= $matches[1];
         }
 
-        return array_values($roots);
+        return array_values($names);
     }
 
     /**

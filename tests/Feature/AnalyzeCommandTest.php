@@ -1630,6 +1630,72 @@ final class AnalyzeCommandTest extends TestCase
         );
     }
 
+    #[DataProvider('invalidCompositionRootProvider')]
+    public function testInvalidEnumBaseExitsWithInputErrorCode(string $value): void
+    {
+        $tester = $this->analyzeWiring('Only', ['--enum-base' => ['App\\Foo', $value]]);
+
+        self::assertSame(Command::INVALID, $tester->getStatusCode());
+        self::assertSame('', $tester->getDisplay());
+        self::assertSame(
+            '--enum-base には型の FQCN（例: App\\Support\\BaseEnum）を指定してください: ' . $value . PHP_EOL,
+            $tester->getErrorOutput(),
+        );
+    }
+
+    public function testKeepsTheErrorMessageOfInvalidCompositionRoot(): void
+    {
+        $tester = $this->analyzeWiring('Only', ['--composition-root' => ['App/Foo'], '--enum-base' => ['App/Bar']]);
+
+        self::assertSame(Command::INVALID, $tester->getStatusCode());
+        self::assertSame(
+            '--composition-root には型の FQCN（例: App\\Support\\BaseProvider）を指定してください: App/Foo' . PHP_EOL,
+            $tester->getErrorOutput(),
+        );
+    }
+
+    public function testRejectsInvalidEnumBaseBeforeApplyingMemoryLimit(): void
+    {
+        $tester = $this->analyzeFromMemoryLimit('1G', ['--enum-base' => ['App/Foo'], '--memory-limit' => 'abc']);
+
+        self::assertSame(Command::INVALID, $tester->getStatusCode());
+        self::assertStringContainsString('--enum-base', $tester->getErrorOutput());
+        self::assertStringNotContainsString('--memory-limit', $tester->getErrorOutput());
+        self::assertSame('1G', ini_get('memory_limit'));
+    }
+
+    public function testReportsEachUnmatchedEnumBaseAfterUnmatchedCompositionRoots(): void
+    {
+        $tester = $this->analyzeWiring('Only', [
+            '--enum-base' => ['No\\Such', 'Illuminate\\Support\\ServiceProvider', 'no\\such', 'MyCLabs\\Enum\\Enum'],
+            '--composition-root' => ['App\\Missing'],
+        ]);
+
+        self::assertSame(Command::SUCCESS, $tester->getStatusCode());
+        self::assertSame(
+            '--composition-root に当たる型が見つかりませんでした: App\\Missing' . PHP_EOL
+            . '--enum-base に当たる型が見つかりませんでした: No\\Such' . PHP_EOL
+            . '--enum-base に当たる型が見つかりませんでした: MyCLabs\\Enum\\Enum' . PHP_EOL,
+            $tester->getErrorOutput(),
+        );
+    }
+
+    #[DataProvider('diagramFormatProvider')]
+    public function testDiagramFormatsReportUnmatchedEnumBaseOnlyToStderr(string $format): void
+    {
+        $tester = $this->analyzeWiring('Only', ['--format' => $format, '--enum-base' => ['No\\Such']]);
+
+        self::assertSame(Command::SUCCESS, $tester->getStatusCode());
+        self::assertSame(
+            '--enum-base に当たる型が見つかりませんでした: No\\Such' . PHP_EOL,
+            $tester->getErrorOutput(),
+        );
+        self::assertSame(
+            $this->analyzeWiring('Only', ['--format' => $format])->getDisplay(),
+            $tester->getDisplay(),
+        );
+    }
+
     public function testCycleBaselineRemembersIgnoreWiring(): void
     {
         $ignoring = $this->generateWiringBaseline('Only', ['--ignore-wiring' => true]);
