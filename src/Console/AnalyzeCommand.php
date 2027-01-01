@@ -7,6 +7,7 @@ namespace Psap\Console;
 use InvalidArgumentException;
 use Psap\Analyzer\AnalysisCoverage;
 use Psap\Analyzer\DependencyAnalyzer;
+use Psap\Analyzer\InheritanceMap;
 use Psap\Analyzer\SourceFinder;
 use Psap\Baseline\CycleBaseline;
 use Psap\Component\ComponentClassifier;
@@ -14,6 +15,7 @@ use Psap\Component\ComponentDepthResolver;
 use Psap\Component\CycleDetector;
 use Psap\Component\DependencyGraph;
 use Psap\Component\OutOfScopeDependencyCollector;
+use Psap\Component\WiringClassifier;
 use Psap\Diagnostic\Diagnostic;
 use Psap\Diagnostic\DiagnosticAction;
 use Psap\Diagnostic\DiagnosticCode;
@@ -50,7 +52,7 @@ use Symfony\Component\Console\Output\OutputInterface;
  *   0 = 正常終了
  *   1 = --threshold で指定した D 値を超えるコンポーネントがあった、
  *       または --fail-on-cycle 指定時に循環依存（ADP違反）が見つかった
- *   2 = 入力エラー（存在しないパス、未知の --format、不正な --memory-limit）
+ *   2 = 入力エラー（存在しないパス、未知の --format、不正な --memory-limit や --composition-root）
  */
 #[AsCommand(name: 'analyze', description: 'PHP コードベースの SAP メトリクス（Ca/Ce/I/A/D）を計測する')]
 final class AnalyzeCommand extends Command
@@ -112,6 +114,18 @@ final class AnalyzeCommand extends Command
                 null,
                 InputOption::VALUE_REQUIRED,
                 '既存循環のベースラインファイルと比較する',
+            )
+            ->addOption(
+                'ignore-wiring',
+                null,
+                InputOption::VALUE_NONE,
+                'DIコンテナへの登録を担うクラス（ServiceProvider など）からの依存を、循環の検出から除く',
+            )
+            ->addOption(
+                'composition-root',
+                null,
+                InputOption::VALUE_REQUIRED | InputOption::VALUE_IS_ARRAY,
+                'DIコンテナへの登録を担うクラスとして扱う型の FQCN（継承したクラスも含む。複数指定可）',
             )
             ->addOption(
                 'no-docblock',
@@ -217,6 +231,16 @@ final class AnalyzeCommand extends Command
         /** @var bool $noDocblock */
         $noDocblock = $input->getOption('no-docblock');
 
+        /** @var bool $ignoreWiring */
+        $ignoreWiring = $input->getOption('ignore-wiring');
+
+        /** @var list<string> $compositionRootOption */
+        $compositionRootOption = $input->getOption('composition-root');
+        $compositionRoots = $this->parseCompositionRoots($compositionRootOption, $errorOutput);
+        if ($compositionRoots === null) {
+            return Command::INVALID;
+        }
+
         /** @var string|null $memoryLimitOption */
         $memoryLimitOption = $input->getOption('memory-limit');
         if (!$this->applyMemoryLimit($memoryLimitOption, $errorOutput)) {
@@ -244,13 +268,31 @@ final class AnalyzeCommand extends Command
         $componentMetrics = (new MetricsCalculator())->calculate($components);
         $summary = MetricsSummary::from($componentMetrics);
         $dependencyGraph = DependencyGraph::fromComponents($components);
-        $cycles = (new CycleDetector())->detect($dependencyGraph);
+        $wiringClassifier = new WiringClassifier(
+            InheritanceMap::fromClassInfos($analysisResult->classInfos),
+            $compositionRoots,
+        );
+        $wiringClasses = $wiringClassifier->wiringClasses($analysisResult->classInfos);
+        $cycleGraph = $ignoreWiring
+            ? $dependencyGraph->withoutClassDependenciesFrom($wiringClasses)
+            : $dependencyGraph;
+        $cycles = (new CycleDetector())->detect($cycleGraph);
         $outOfScopeDependencies = (new OutOfScopeDependencyCollector())->collect($components);
+
+        // 標準エラーを分けられない出力先では、レポートに混ざるため知らせない
+        if ($output instanceof ConsoleOutputInterface) {
+            foreach ($wiringClassifier->unmatchedCompositionRoots($analysisResult->classInfos) as $unmatched) {
+                $errorOutput->writeln(sprintf(
+                    '<comment>--composition-root に当たる型が見つかりませんでした: %s</comment>',
+                    OutputFormatter::escape($unmatched),
+                ));
+            }
+        }
 
         $cycleBaselineComparison = null;
         if ($cycleBaseline !== null) {
             try {
-                $cycleBaseline->assertCompatible($depth, !$noDocblock, $excludePatterns);
+                $cycleBaseline->assertCompatible($depth, !$noDocblock, $excludePatterns, $ignoreWiring, $compositionRoots);
             } catch (InvalidArgumentException $e) {
                 $errorOutput->writeln(sprintf('<error>%s</error>', $e->getMessage()));
 
@@ -260,7 +302,14 @@ final class AnalyzeCommand extends Command
         }
 
         if ($generateCycleBaselinePath !== null) {
-            $generatedBaseline = CycleBaseline::create($depth, !$noDocblock, $excludePatterns, $cycles);
+            $generatedBaseline = CycleBaseline::create(
+                $depth,
+                !$noDocblock,
+                $excludePatterns,
+                $cycles,
+                $ignoreWiring,
+                $compositionRoots,
+            );
             if (@file_put_contents($generateCycleBaselinePath, $generatedBaseline->toJson() . PHP_EOL) === false) {
                 $errorOutput->writeln(sprintf('<error>循環ベースラインを書き込めませんでした: %s</error>', $generateCycleBaselinePath));
 
@@ -314,7 +363,20 @@ final class AnalyzeCommand extends Command
             analysisCoverage: $analysisCoverage,
             diagnostics: $diagnostics,
             outOfScopeDependencies: $outOfScopeDependencies,
+            cycleGraph: $cycleGraph,
+            wiringClasses: $wiringClasses,
+            ignoreWiring: $ignoreWiring,
+            compositionRoots: $compositionRoots,
         );
+
+        // 図には文を書けないので、除いたことを標準エラーで知らせる
+        if ($ignoreWiring && in_array($format, ['mermaid', 'plantuml'], true) && $output instanceof ConsoleOutputInterface) {
+            $errorOutput->writeln(sprintf(
+                '<comment>循環の検出から、DIコンテナへの登録を担うクラスからの依存を除いています（--ignore-wiring）。除いたクラス依存: %d</comment>',
+                $reportData->wiringSummary()['ignoredClassDependencyCount'],
+            ));
+        }
+
         $reporter = $reporterFactory($output->isVerbose());
         $rendered = $reporter->render($reportData);
 
@@ -365,12 +427,47 @@ final class AnalyzeCommand extends Command
                 if ($group['omittedComponents'] !== []) {
                     $errorOutput->writeln(sprintf('    Omitted from path: %d', count($group['omittedComponents'])));
                 }
+                if ($group['wiringOnly']) {
+                    $errorOutput->writeln('    Without dependencies from wiring classes: no cycle remains among these components');
+                }
             }
 
             return Command::FAILURE;
         }
 
         return Command::SUCCESS;
+    }
+
+    /**
+     * --composition-root の値から、先頭の `\` と、大文字小文字だけが違う重複を除く（最初の表記を残す）。
+     * PHP の名前か UTF-8 として正しくない値があれば、エラーを出して null を返す。
+     *
+     * @param list<string> $values
+     * @return list<string>|null
+     */
+    private function parseCompositionRoots(array $values, OutputInterface $errorOutput): ?array
+    {
+        $roots = [];
+        foreach ($values as $value) {
+            $label = '[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*';
+            // 末尾の改行を見逃さないよう、$ ではなく \z で終わりを確かめる。
+            // PHP の名前には UTF-8 でないバイトも使えるが、JSON に書けないので受け付けない（u 修飾子は不正な UTF-8 で false を返す）
+            if (
+                preg_match('/\A\\\\?(' . $label . '(?:\\\\' . $label . ')*)\z/', $value, $matches) !== 1
+                || preg_match('//u', $value) !== 1
+            ) {
+                $errorOutput->writeln(sprintf(
+                    '<error>--composition-root には型の FQCN（例: App\Support\BaseProvider）を指定してください: %s</error>',
+                    OutputFormatter::escape($value),
+                ));
+
+                return null;
+            }
+
+            $roots[strtolower($matches[1])] ??= $matches[1];
+        }
+
+        return array_values($roots);
     }
 
     /**

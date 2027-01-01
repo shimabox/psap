@@ -1,0 +1,360 @@
+{
+    "summary": {
+        "componentCount": 3,
+        "namespaceDepth": 3,
+        "metricsEvaluable": true,
+        "meanDistance": 0.5,
+        "varianceDistance": 0.0185
+    },
+    "components": [
+        {
+            "name": "Fixture\\WeightedCycle\\A",
+            "classCount": 1,
+            "metricsEvaluable": true,
+            "ca": 2,
+            "ce": 1,
+            "instability": 0.3333,
+            "abstractness": 0,
+            "distance": 0.6667,
+            "zone": "pain",
+            "classes": [
+                {
+                    "fqcn": "Fixture\\WeightedCycle\\A\\A1",
+                    "kind": "concrete"
+                }
+            ]
+        },
+        {
+            "name": "Fixture\\WeightedCycle\\B",
+            "classCount": 3,
+            "metricsEvaluable": true,
+            "ca": 1,
+            "ce": 2,
+            "instability": 0.6667,
+            "abstractness": 0,
+            "distance": 0.3333,
+            "zone": null,
+            "classes": [
+                {
+                    "fqcn": "Fixture\\WeightedCycle\\B\\B1",
+                    "kind": "concrete"
+                },
+                {
+                    "fqcn": "Fixture\\WeightedCycle\\B\\B2",
+                    "kind": "concrete"
+                },
+                {
+                    "fqcn": "Fixture\\WeightedCycle\\B\\B3",
+                    "kind": "concrete"
+                }
+            ]
+        },
+        {
+            "name": "Fixture\\WeightedCycle\\C",
+            "classCount": 1,
+            "metricsEvaluable": true,
+            "ca": 1,
+            "ce": 1,
+            "instability": 0.5,
+            "abstractness": 0,
+            "distance": 0.5,
+            "zone": null,
+            "classes": [
+                {
+                    "fqcn": "Fixture\\WeightedCycle\\C\\C1",
+                    "kind": "concrete"
+                }
+            ]
+        }
+    ],
+    "dependencies": [
+        {
+            "from": "Fixture\\WeightedCycle\\A",
+            "to": "Fixture\\WeightedCycle\\B",
+            "classDependencies": [
+                {
+                    "from": "Fixture\\WeightedCycle\\A\\A1",
+                    "to": "Fixture\\WeightedCycle\\B\\B1",
+                    "evidence": [
+                        {
+                            "kind": "parameter_type",
+                            "file": "A/A1.php",
+                            "line": 14
+                        }
+                    ]
+                },
+                {
+                    "from": "Fixture\\WeightedCycle\\A\\A1",
+                    "to": "Fixture\\WeightedCycle\\B\\B2",
+                    "evidence": [
+                        {
+                            "kind": "parameter_type",
+                            "file": "A/A1.php",
+                            "line": 14
+                        }
+                    ]
+                },
+                {
+                    "from": "Fixture\\WeightedCycle\\A\\A1",
+                    "to": "Fixture\\WeightedCycle\\B\\B3",
+                    "evidence": [
+                        {
+                            "kind": "parameter_type",
+                            "file": "A/A1.php",
+                            "line": 14
+                        }
+                    ]
+                }
+            ]
+        },
+        {
+            "from": "Fixture\\WeightedCycle\\B",
+            "to": "Fixture\\WeightedCycle\\A",
+            "classDependencies": [
+                {
+                    "from": "Fixture\\WeightedCycle\\B\\B1",
+                    "to": "Fixture\\WeightedCycle\\A\\A1",
+                    "evidence": [
+                        {
+                            "kind": "parameter_type",
+                            "file": "B/B1.php",
+                            "line": 12
+                        }
+                    ]
+                }
+            ]
+        },
+        {
+            "from": "Fixture\\WeightedCycle\\B",
+            "to": "Fixture\\WeightedCycle\\C",
+            "classDependencies": [
+                {
+                    "from": "Fixture\\WeightedCycle\\B\\B2",
+                    "to": "Fixture\\WeightedCycle\\C\\C1",
+                    "evidence": [
+                        {
+                            "kind": "parameter_type",
+                            "file": "B/B2.php",
+                            "line": 12
+                        }
+                    ]
+                }
+            ]
+        },
+        {
+            "from": "Fixture\\WeightedCycle\\C",
+            "to": "Fixture\\WeightedCycle\\A",
+            "classDependencies": [
+                {
+                    "from": "Fixture\\WeightedCycle\\C\\C1",
+                    "to": "Fixture\\WeightedCycle\\A\\A1",
+                    "evidence": [
+                        {
+                            "kind": "parameter_type",
+                            "file": "C/C1.php",
+                            "line": 12
+                        }
+                    ]
+                }
+            ]
+        }
+    ],
+    "outOfScopeDependencies": {
+        "dependencyCount": 0,
+        "groupCount": 0,
+        "groups": [],
+        "components": []
+    },
+    "cycles": [
+        [
+            "Fixture\\WeightedCycle\\A",
+            "Fixture\\WeightedCycle\\B",
+            "Fixture\\WeightedCycle\\C"
+        ]
+    ],
+    "cyclePaths": [
+        {
+            "path": [
+                "Fixture\\WeightedCycle\\A",
+                "Fixture\\WeightedCycle\\B",
+                "Fixture\\WeightedCycle\\A"
+            ],
+            "dependencies": [
+                {
+                    "from": "Fixture\\WeightedCycle\\A",
+                    "to": "Fixture\\WeightedCycle\\B",
+                    "classDependencies": [
+                        {
+                            "from": "Fixture\\WeightedCycle\\A\\A1",
+                            "to": "Fixture\\WeightedCycle\\B\\B1",
+                            "evidence": [
+                                {
+                                    "kind": "parameter_type",
+                                    "file": "A/A1.php",
+                                    "line": 14
+                                }
+                            ]
+                        },
+                        {
+                            "from": "Fixture\\WeightedCycle\\A\\A1",
+                            "to": "Fixture\\WeightedCycle\\B\\B2",
+                            "evidence": [
+                                {
+                                    "kind": "parameter_type",
+                                    "file": "A/A1.php",
+                                    "line": 14
+                                }
+                            ]
+                        },
+                        {
+                            "from": "Fixture\\WeightedCycle\\A\\A1",
+                            "to": "Fixture\\WeightedCycle\\B\\B3",
+                            "evidence": [
+                                {
+                                    "kind": "parameter_type",
+                                    "file": "A/A1.php",
+                                    "line": 14
+                                }
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "from": "Fixture\\WeightedCycle\\B",
+                    "to": "Fixture\\WeightedCycle\\A",
+                    "classDependencies": [
+                        {
+                            "from": "Fixture\\WeightedCycle\\B\\B1",
+                            "to": "Fixture\\WeightedCycle\\A\\A1",
+                            "evidence": [
+                                {
+                                    "kind": "parameter_type",
+                                    "file": "B/B1.php",
+                                    "line": 12
+                                }
+                            ]
+                        }
+                    ]
+                }
+            ]
+        }
+    ],
+    "cycleGroups": [
+        {
+            "components": [
+                "Fixture\\WeightedCycle\\A",
+                "Fixture\\WeightedCycle\\B",
+                "Fixture\\WeightedCycle\\C"
+            ],
+            "componentCount": 3,
+            "namespaceRelation": "peer",
+            "representativePath": [
+                "Fixture\\WeightedCycle\\A",
+                "Fixture\\WeightedCycle\\B",
+                "Fixture\\WeightedCycle\\A"
+            ],
+            "omittedComponents": [
+                "Fixture\\WeightedCycle\\C"
+            ],
+            "dependencies": [
+                {
+                    "from": "Fixture\\WeightedCycle\\A",
+                    "to": "Fixture\\WeightedCycle\\B",
+                    "classDependencies": [
+                        {
+                            "from": "Fixture\\WeightedCycle\\A\\A1",
+                            "to": "Fixture\\WeightedCycle\\B\\B1",
+                            "evidence": [
+                                {
+                                    "kind": "parameter_type",
+                                    "file": "A/A1.php",
+                                    "line": 14
+                                }
+                            ]
+                        },
+                        {
+                            "from": "Fixture\\WeightedCycle\\A\\A1",
+                            "to": "Fixture\\WeightedCycle\\B\\B2",
+                            "evidence": [
+                                {
+                                    "kind": "parameter_type",
+                                    "file": "A/A1.php",
+                                    "line": 14
+                                }
+                            ]
+                        },
+                        {
+                            "from": "Fixture\\WeightedCycle\\A\\A1",
+                            "to": "Fixture\\WeightedCycle\\B\\B3",
+                            "evidence": [
+                                {
+                                    "kind": "parameter_type",
+                                    "file": "A/A1.php",
+                                    "line": 14
+                                }
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "from": "Fixture\\WeightedCycle\\B",
+                    "to": "Fixture\\WeightedCycle\\A",
+                    "classDependencies": [
+                        {
+                            "from": "Fixture\\WeightedCycle\\B\\B1",
+                            "to": "Fixture\\WeightedCycle\\A\\A1",
+                            "evidence": [
+                                {
+                                    "kind": "parameter_type",
+                                    "file": "B/B1.php",
+                                    "line": 12
+                                }
+                            ]
+                        }
+                    ]
+                }
+            ],
+            "edges": [
+                {
+                    "from": "Fixture\\WeightedCycle\\B",
+                    "to": "Fixture\\WeightedCycle\\A",
+                    "classDependencyCount": 1,
+                    "reverseCount": 3,
+                    "inRepresentativePath": true
+                },
+                {
+                    "from": "Fixture\\WeightedCycle\\A",
+                    "to": "Fixture\\WeightedCycle\\B",
+                    "classDependencyCount": 3,
+                    "reverseCount": 1,
+                    "inRepresentativePath": true
+                },
+                {
+                    "from": "Fixture\\WeightedCycle\\B",
+                    "to": "Fixture\\WeightedCycle\\C",
+                    "classDependencyCount": 1,
+                    "reverseCount": 0,
+                    "inRepresentativePath": false
+                },
+                {
+                    "from": "Fixture\\WeightedCycle\\C",
+                    "to": "Fixture\\WeightedCycle\\A",
+                    "classDependencyCount": 1,
+                    "reverseCount": 0,
+                    "inRepresentativePath": false
+                }
+            ]
+        }
+    ],
+    "cycleBaselineComparison": null,
+    "fileCoverage": {
+        "discovered": 5,
+        "selected": 5,
+        "analyzed": 5,
+        "excluded": 0,
+        "skipped": 0,
+        "analysisCoverage": 1
+    },
+    "diagnostics": [],
+    "warnings": []
+}

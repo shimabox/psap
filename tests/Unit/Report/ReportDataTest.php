@@ -12,7 +12,7 @@ use Psap\Report\ReportData;
 /**
  * 循環の中の依存（cycleGroups() の edges）のテスト。
  *
- * @phpstan-type Edge array{from: string, to: string, classDependencyCount: int, reverseCount: int, inRepresentativePath: bool}
+ * @phpstan-type Edge array{from: string, to: string, classDependencyCount: int, reverseCount: int, inRepresentativePath: bool, wiringCount: int}
  */
 final class ReportDataTest extends TestCase
 {
@@ -24,10 +24,10 @@ final class ReportDataTest extends TestCase
         );
 
         self::assertSame([
-            ['from' => 'B', 'to' => 'A', 'classDependencyCount' => 1, 'reverseCount' => 3, 'inRepresentativePath' => true],
-            ['from' => 'A', 'to' => 'B', 'classDependencyCount' => 3, 'reverseCount' => 1, 'inRepresentativePath' => true],
-            ['from' => 'B', 'to' => 'C', 'classDependencyCount' => 1, 'reverseCount' => 0, 'inRepresentativePath' => false],
-            ['from' => 'C', 'to' => 'A', 'classDependencyCount' => 1, 'reverseCount' => 0, 'inRepresentativePath' => false],
+            ['from' => 'B', 'to' => 'A', 'classDependencyCount' => 1, 'reverseCount' => 3, 'inRepresentativePath' => true, 'wiringCount' => 0],
+            ['from' => 'A', 'to' => 'B', 'classDependencyCount' => 3, 'reverseCount' => 1, 'inRepresentativePath' => true, 'wiringCount' => 0],
+            ['from' => 'B', 'to' => 'C', 'classDependencyCount' => 1, 'reverseCount' => 0, 'inRepresentativePath' => false, 'wiringCount' => 0],
+            ['from' => 'C', 'to' => 'A', 'classDependencyCount' => 1, 'reverseCount' => 0, 'inRepresentativePath' => false, 'wiringCount' => 0],
         ], $data->cycleGroups()[0]['edges']);
     }
 
@@ -111,8 +111,8 @@ final class ReportDataTest extends TestCase
         $data = new ReportData([], MetricsSummary::from([]), [], [['A', 'B']], $graph);
 
         self::assertSame([
-            ['from' => 'A', 'to' => 'B', 'classDependencyCount' => 0, 'reverseCount' => 0, 'inRepresentativePath' => true],
-            ['from' => 'B', 'to' => 'A', 'classDependencyCount' => 0, 'reverseCount' => 0, 'inRepresentativePath' => true],
+            ['from' => 'A', 'to' => 'B', 'classDependencyCount' => 0, 'reverseCount' => 0, 'inRepresentativePath' => true, 'wiringCount' => 0],
+            ['from' => 'B', 'to' => 'A', 'classDependencyCount' => 0, 'reverseCount' => 0, 'inRepresentativePath' => true, 'wiringCount' => 0],
         ], $data->cycleGroups()[0]['edges']);
         self::assertNull($data->edgeDetail('A', 'B'));
     }

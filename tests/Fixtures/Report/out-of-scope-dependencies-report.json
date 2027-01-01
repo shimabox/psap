@@ -147,6 +147,13 @@
     "cyclePaths": [],
     "cycleGroups": [],
     "cycleBaselineComparison": null,
+    "wiring": {
+        "ignored": false,
+        "compositionRoots": [],
+        "classCount": 0,
+        "classes": [],
+        "ignoredClassDependencyCount": 0
+    },
     "fileCoverage": null,
     "diagnostics": [],
     "warnings": []

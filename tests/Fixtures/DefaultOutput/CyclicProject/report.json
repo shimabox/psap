@@ -1,0 +1,477 @@
+{
+    "summary": {
+        "componentCount": 5,
+        "namespaceDepth": 3,
+        "metricsEvaluable": true,
+        "meanDistance": 0.5,
+        "varianceDistance": 0
+    },
+    "components": [
+        {
+            "name": "Fixture\\Cyclic\\A",
+            "classCount": 1,
+            "metricsEvaluable": true,
+            "ca": 1,
+            "ce": 1,
+            "instability": 0.5,
+            "abstractness": 0,
+            "distance": 0.5,
+            "zone": null,
+            "classes": [
+                {
+                    "fqcn": "Fixture\\Cyclic\\A\\Foo",
+                    "kind": "concrete"
+                }
+            ]
+        },
+        {
+            "name": "Fixture\\Cyclic\\B",
+            "classCount": 1,
+            "metricsEvaluable": true,
+            "ca": 1,
+            "ce": 1,
+            "instability": 0.5,
+            "abstractness": 0,
+            "distance": 0.5,
+            "zone": null,
+            "classes": [
+                {
+                    "fqcn": "Fixture\\Cyclic\\B\\Bar",
+                    "kind": "concrete"
+                }
+            ]
+        },
+        {
+            "name": "Fixture\\Cyclic\\C",
+            "classCount": 1,
+            "metricsEvaluable": true,
+            "ca": 1,
+            "ce": 1,
+            "instability": 0.5,
+            "abstractness": 0,
+            "distance": 0.5,
+            "zone": null,
+            "classes": [
+                {
+                    "fqcn": "Fixture\\Cyclic\\C\\Baz",
+                    "kind": "concrete"
+                }
+            ]
+        },
+        {
+            "name": "Fixture\\Cyclic\\D",
+            "classCount": 1,
+            "metricsEvaluable": true,
+            "ca": 1,
+            "ce": 1,
+            "instability": 0.5,
+            "abstractness": 0,
+            "distance": 0.5,
+            "zone": null,
+            "classes": [
+                {
+                    "fqcn": "Fixture\\Cyclic\\D\\Qux",
+                    "kind": "concrete"
+                }
+            ]
+        },
+        {
+            "name": "Fixture\\Cyclic\\E",
+            "classCount": 1,
+            "metricsEvaluable": true,
+            "ca": 1,
+            "ce": 1,
+            "instability": 0.5,
+            "abstractness": 0,
+            "distance": 0.5,
+            "zone": null,
+            "classes": [
+                {
+                    "fqcn": "Fixture\\Cyclic\\E\\Quux",
+                    "kind": "concrete"
+                }
+            ]
+        }
+    ],
+    "dependencies": [
+        {
+            "from": "Fixture\\Cyclic\\A",
+            "to": "Fixture\\Cyclic\\B",
+            "classDependencies": [
+                {
+                    "from": "Fixture\\Cyclic\\A\\Foo",
+                    "to": "Fixture\\Cyclic\\B\\Bar",
+                    "evidence": [
+                        {
+                            "kind": "parameter_type",
+                            "file": "A/Foo.php",
+                            "line": 12
+                        }
+                    ]
+                }
+            ]
+        },
+        {
+            "from": "Fixture\\Cyclic\\B",
+            "to": "Fixture\\Cyclic\\A",
+            "classDependencies": [
+                {
+                    "from": "Fixture\\Cyclic\\B\\Bar",
+                    "to": "Fixture\\Cyclic\\A\\Foo",
+                    "evidence": [
+                        {
+                            "kind": "parameter_type",
+                            "file": "B/Bar.php",
+                            "line": 12
+                        }
+                    ]
+                }
+            ]
+        },
+        {
+            "from": "Fixture\\Cyclic\\C",
+            "to": "Fixture\\Cyclic\\D",
+            "classDependencies": [
+                {
+                    "from": "Fixture\\Cyclic\\C\\Baz",
+                    "to": "Fixture\\Cyclic\\D\\Qux",
+                    "evidence": [
+                        {
+                            "kind": "parameter_type",
+                            "file": "C/Baz.php",
+                            "line": 12
+                        }
+                    ]
+                }
+            ]
+        },
+        {
+            "from": "Fixture\\Cyclic\\D",
+            "to": "Fixture\\Cyclic\\E",
+            "classDependencies": [
+                {
+                    "from": "Fixture\\Cyclic\\D\\Qux",
+                    "to": "Fixture\\Cyclic\\E\\Quux",
+                    "evidence": [
+                        {
+                            "kind": "parameter_type",
+                            "file": "D/Qux.php",
+                            "line": 12
+                        }
+                    ]
+                }
+            ]
+        },
+        {
+            "from": "Fixture\\Cyclic\\E",
+            "to": "Fixture\\Cyclic\\C",
+            "classDependencies": [
+                {
+                    "from": "Fixture\\Cyclic\\E\\Quux",
+                    "to": "Fixture\\Cyclic\\C\\Baz",
+                    "evidence": [
+                        {
+                            "kind": "parameter_type",
+                            "file": "E/Quux.php",
+                            "line": 12
+                        }
+                    ]
+                }
+            ]
+        }
+    ],
+    "outOfScopeDependencies": {
+        "dependencyCount": 0,
+        "groupCount": 0,
+        "groups": [],
+        "components": []
+    },
+    "cycles": [
+        [
+            "Fixture\\Cyclic\\A",
+            "Fixture\\Cyclic\\B"
+        ],
+        [
+            "Fixture\\Cyclic\\C",
+            "Fixture\\Cyclic\\D",
+            "Fixture\\Cyclic\\E"
+        ]
+    ],
+    "cyclePaths": [
+        {
+            "path": [
+                "Fixture\\Cyclic\\A",
+                "Fixture\\Cyclic\\B",
+                "Fixture\\Cyclic\\A"
+            ],
+            "dependencies": [
+                {
+                    "from": "Fixture\\Cyclic\\A",
+                    "to": "Fixture\\Cyclic\\B",
+                    "classDependencies": [
+                        {
+                            "from": "Fixture\\Cyclic\\A\\Foo",
+                            "to": "Fixture\\Cyclic\\B\\Bar",
+                            "evidence": [
+                                {
+                                    "kind": "parameter_type",
+                                    "file": "A/Foo.php",
+                                    "line": 12
+                                }
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "from": "Fixture\\Cyclic\\B",
+                    "to": "Fixture\\Cyclic\\A",
+                    "classDependencies": [
+                        {
+                            "from": "Fixture\\Cyclic\\B\\Bar",
+                            "to": "Fixture\\Cyclic\\A\\Foo",
+                            "evidence": [
+                                {
+                                    "kind": "parameter_type",
+                                    "file": "B/Bar.php",
+                                    "line": 12
+                                }
+                            ]
+                        }
+                    ]
+                }
+            ]
+        },
+        {
+            "path": [
+                "Fixture\\Cyclic\\C",
+                "Fixture\\Cyclic\\D",
+                "Fixture\\Cyclic\\E",
+                "Fixture\\Cyclic\\C"
+            ],
+            "dependencies": [
+                {
+                    "from": "Fixture\\Cyclic\\C",
+                    "to": "Fixture\\Cyclic\\D",
+                    "classDependencies": [
+                        {
+                            "from": "Fixture\\Cyclic\\C\\Baz",
+                            "to": "Fixture\\Cyclic\\D\\Qux",
+                            "evidence": [
+                                {
+                                    "kind": "parameter_type",
+                                    "file": "C/Baz.php",
+                                    "line": 12
+                                }
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "from": "Fixture\\Cyclic\\D",
+                    "to": "Fixture\\Cyclic\\E",
+                    "classDependencies": [
+                        {
+                            "from": "Fixture\\Cyclic\\D\\Qux",
+                            "to": "Fixture\\Cyclic\\E\\Quux",
+                            "evidence": [
+                                {
+                                    "kind": "parameter_type",
+                                    "file": "D/Qux.php",
+                                    "line": 12
+                                }
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "from": "Fixture\\Cyclic\\E",
+                    "to": "Fixture\\Cyclic\\C",
+                    "classDependencies": [
+                        {
+                            "from": "Fixture\\Cyclic\\E\\Quux",
+                            "to": "Fixture\\Cyclic\\C\\Baz",
+                            "evidence": [
+                                {
+                                    "kind": "parameter_type",
+                                    "file": "E/Quux.php",
+                                    "line": 12
+                                }
+                            ]
+                        }
+                    ]
+                }
+            ]
+        }
+    ],
+    "cycleGroups": [
+        {
+            "components": [
+                "Fixture\\Cyclic\\A",
+                "Fixture\\Cyclic\\B"
+            ],
+            "componentCount": 2,
+            "namespaceRelation": "peer",
+            "representativePath": [
+                "Fixture\\Cyclic\\A",
+                "Fixture\\Cyclic\\B",
+                "Fixture\\Cyclic\\A"
+            ],
+            "omittedComponents": [],
+            "dependencies": [
+                {
+                    "from": "Fixture\\Cyclic\\A",
+                    "to": "Fixture\\Cyclic\\B",
+                    "classDependencies": [
+                        {
+                            "from": "Fixture\\Cyclic\\A\\Foo",
+                            "to": "Fixture\\Cyclic\\B\\Bar",
+                            "evidence": [
+                                {
+                                    "kind": "parameter_type",
+                                    "file": "A/Foo.php",
+                                    "line": 12
+                                }
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "from": "Fixture\\Cyclic\\B",
+                    "to": "Fixture\\Cyclic\\A",
+                    "classDependencies": [
+                        {
+                            "from": "Fixture\\Cyclic\\B\\Bar",
+                            "to": "Fixture\\Cyclic\\A\\Foo",
+                            "evidence": [
+                                {
+                                    "kind": "parameter_type",
+                                    "file": "B/Bar.php",
+                                    "line": 12
+                                }
+                            ]
+                        }
+                    ]
+                }
+            ],
+            "edges": [
+                {
+                    "from": "Fixture\\Cyclic\\A",
+                    "to": "Fixture\\Cyclic\\B",
+                    "classDependencyCount": 1,
+                    "reverseCount": 1,
+                    "inRepresentativePath": true
+                },
+                {
+                    "from": "Fixture\\Cyclic\\B",
+                    "to": "Fixture\\Cyclic\\A",
+                    "classDependencyCount": 1,
+                    "reverseCount": 1,
+                    "inRepresentativePath": true
+                }
+            ]
+        },
+        {
+            "components": [
+                "Fixture\\Cyclic\\C",
+                "Fixture\\Cyclic\\D",
+                "Fixture\\Cyclic\\E"
+            ],
+            "componentCount": 3,
+            "namespaceRelation": "peer",
+            "representativePath": [
+                "Fixture\\Cyclic\\C",
+                "Fixture\\Cyclic\\D",
+                "Fixture\\Cyclic\\E",
+                "Fixture\\Cyclic\\C"
+            ],
+            "omittedComponents": [],
+            "dependencies": [
+                {
+                    "from": "Fixture\\Cyclic\\C",
+                    "to": "Fixture\\Cyclic\\D",
+                    "classDependencies": [
+                        {
+                            "from": "Fixture\\Cyclic\\C\\Baz",
+                            "to": "Fixture\\Cyclic\\D\\Qux",
+                            "evidence": [
+                                {
+                                    "kind": "parameter_type",
+                                    "file": "C/Baz.php",
+                                    "line": 12
+                                }
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "from": "Fixture\\Cyclic\\D",
+                    "to": "Fixture\\Cyclic\\E",
+                    "classDependencies": [
+                        {
+                            "from": "Fixture\\Cyclic\\D\\Qux",
+                            "to": "Fixture\\Cyclic\\E\\Quux",
+                            "evidence": [
+                                {
+                                    "kind": "parameter_type",
+                                    "file": "D/Qux.php",
+                                    "line": 12
+                                }
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "from": "Fixture\\Cyclic\\E",
+                    "to": "Fixture\\Cyclic\\C",
+                    "classDependencies": [
+                        {
+                            "from": "Fixture\\Cyclic\\E\\Quux",
+                            "to": "Fixture\\Cyclic\\C\\Baz",
+                            "evidence": [
+                                {
+                                    "kind": "parameter_type",
+                                    "file": "E/Quux.php",
+                                    "line": 12
+                                }
+                            ]
+                        }
+                    ]
+                }
+            ],
+            "edges": [
+                {
+                    "from": "Fixture\\Cyclic\\C",
+                    "to": "Fixture\\Cyclic\\D",
+                    "classDependencyCount": 1,
+                    "reverseCount": 0,
+                    "inRepresentativePath": true
+                },
+                {
+                    "from": "Fixture\\Cyclic\\D",
+                    "to": "Fixture\\Cyclic\\E",
+                    "classDependencyCount": 1,
+                    "reverseCount": 0,
+                    "inRepresentativePath": true
+                },
+                {
+                    "from": "Fixture\\Cyclic\\E",
+                    "to": "Fixture\\Cyclic\\C",
+                    "classDependencyCount": 1,
+                    "reverseCount": 0,
+                    "inRepresentativePath": true
+                }
+            ]
+        }
+    ],
+    "cycleBaselineComparison": null,
+    "fileCoverage": {
+        "discovered": 5,
+        "selected": 5,
+        "analyzed": 5,
+        "excluded": 0,
+        "skipped": 0,
+        "analysisCoverage": 1
+    },
+    "diagnostics": [],
+    "warnings": []
+}

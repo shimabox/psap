@@ -1,0 +1,24 @@
+@startuml
+' psap - SAP metrics
+skinparam rectangle {
+  BackgroundColor White
+  BorderColor Black
+}
+rectangle "Fixture\\Cyclic\\A\nI=0.50 A=0.00 D=0.50" as C1
+rectangle "Fixture\\Cyclic\\B\nI=0.50 A=0.00 D=0.50" as C2
+rectangle "Fixture\\Cyclic\\C\nI=0.50 A=0.00 D=0.50" as C3
+rectangle "Fixture\\Cyclic\\D\nI=0.50 A=0.00 D=0.50" as C4
+rectangle "Fixture\\Cyclic\\E\nI=0.50 A=0.00 D=0.50" as C5
+C1 -[#red,thickness=2]-> C2
+C2 -[#red,thickness=2]-> C1
+C3 -[#red,thickness=2]-> C4
+C4 -[#red,thickness=2]-> C5
+C5 -[#red,thickness=2]-> C3
+
+legend right
+  Pain Zone = #FFCCCC
+  Useless Zone = #FFF2CC
+  Normal = no color
+  Red edge = shortest cycle path (ADP violation)
+endlegend
+@enduml

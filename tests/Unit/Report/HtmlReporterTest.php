@@ -54,7 +54,8 @@ use Psap\Report\ReportData;
  *             evidence: list<array{kind: string, file: string, line: int}>
  *         }>
  *     }>,
- *     edges: list<array{from: string, to: string, classDependencyCount: int, reverseCount: int, inRepresentativePath: bool}>
+ *     edges: list<array{from: string, to: string, classDependencyCount: int, reverseCount: int, inRepresentativePath: bool, wiringCount: int}>,
+ *     wiringOnly: bool
  * }
  * @phpstan-type HtmlOutOfScope array{
  *     dependencyCount: int,
@@ -81,7 +82,14 @@ use Psap\Report\ReportData;
  *     diagnostics: list<array{code: string, severity: string, file: string|null, line: int|null, context: array<string, bool|float|int|string|null>, actions: list<string>}>,
  *     components: list<HtmlComponent>,
  *     outOfScopeDependencies: HtmlOutOfScope,
- *     cycles: list<HtmlCycle>
+ *     cycles: list<HtmlCycle>,
+ *     wiring: array{
+ *         ignored: bool,
+ *         compositionRoots: list<string>,
+ *         classCount: int,
+ *         classes: list<string>,
+ *         ignoredClassDependencyCount: int
+ *     }
  * }
  */
 final class HtmlReporterTest extends TestCase

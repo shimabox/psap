@@ -14,6 +14,9 @@ use Psap\Metrics\Zone;
  * 自己完結したインタラクティブ I/A グラフを出力する。
  *
  * 外部アセットや通信を必要とせず、生成したHTMLをそのままブラウザで開ける。
+ *
+ * @phpstan-import-type CycleEdge from ReportData
+ * @phpstan-import-type WiringSummary from ReportData
  */
 final class HtmlReporter implements ReporterInterface
 {
@@ -608,6 +611,7 @@ final class HtmlReporter implements ReporterInterface
       overflow-wrap: anywhere;
     }
     .cycle-edges-omitted { margin: 6px 0 0; color: var(--muted); font-size: .78rem; }
+    .cycle-wiring { margin: 18px 0 0; font-size: .84rem; }
     .dependency-edge { margin-top: 12px; border: 1px solid var(--grid); }
     .dependency-edge h3 {
       margin: 0;
@@ -628,6 +632,17 @@ final class HtmlReporter implements ReporterInterface
       overflow: auto;
     }
     .evidence-list code { color: var(--ink); overflow-wrap: anywhere; }
+
+    .wiring-panel {
+      margin-top: 18px;
+      border: 1px solid var(--grid);
+      border-left: 4px solid var(--main);
+      background: var(--paper);
+      padding: 14px 24px;
+      box-shadow: var(--shadow);
+    }
+    .wiring-panel p { max-width: 780px; margin: 0; color: var(--muted); font-size: .84rem; }
+    .wiring-panel .wiring-notice { margin-bottom: 8px; color: var(--ink); font-weight: 700; }
 
     .out-of-scope-panel {
       margin-top: 18px;
@@ -952,6 +967,13 @@ final class HtmlReporter implements ReporterInterface
       <div id="out-of-scope-components"></div>
     </section>
 
+    <!-- Kept outside the cycle panel, which is hidden when no cycle was found:
+         ignoring wiring classes can be the very reason there is none. -->
+    <div id="wiring-panel" class="wiring-panel" hidden>
+      <p id="wiring-notice" class="wiring-notice" hidden></p>
+      <p data-i18n="wiringHelp">A wiring class registers implementations in a DI container. psap detects one by a known base class such as a Laravel ServiceProvider, or by --composition-root. This is a label, not a judgement of the dependency.</p>
+    </div>
+
     <section id="cycle-panel" class="cycle-panel" aria-labelledby="cycle-heading" hidden>
       <header class="cycle-header">
         <p class="eyebrow" data-i18n="adpViolation">ADP violation</p>
@@ -1031,7 +1053,13 @@ final class HtmlReporter implements ReporterInterface
           edgeOppositeDirection: 'Opposite direction',
           edgeInRepresentativePath: 'In representative path',
           edgeInRepresentativePathYes: 'yes',
+          edgeWiring: 'From wiring classes',
           edgesOmitted: 'Additional edges omitted: {count}',
+          edgesOmittedWiring: 'Class dependencies from wiring classes in the omitted edges',
+          cycleWithoutWiringNone: 'Without dependencies from wiring classes, no cycle remains among these components.',
+          cycleWithoutWiringRemains: 'Without dependencies from wiring classes, a cycle remains among these components.',
+          wiringIgnoredNotice: 'Cycle detection ignored class dependencies from wiring classes (--ignore-wiring). Ignored class dependencies',
+          wiringHelp: 'A wiring class registers implementations in a DI container. psap detects one by a known base class such as a Laravel ServiceProvider, or by --composition-root. This is a label, not a judgement of the dependency.',
           dependencyEvidence: 'Dependency evidence',
           noClassDependencies: 'No class dependencies were recorded for this edge.',
           noSourceEvidence: 'No source-location evidence was recorded.',
@@ -1174,7 +1202,13 @@ final class HtmlReporter implements ReporterInterface
           edgeOppositeDirection: '逆向き',
           edgeInRepresentativePath: '代表経路',
           edgeInRepresentativePathYes: '含む',
+          edgeWiring: 'DIコンテナへの登録を担うクラスから',
           edgesOmitted: '省略した依存 {count}本',
+          edgesOmittedWiring: '省略した依存のうち、DIコンテナへの登録を担うクラスからのクラス依存',
+          cycleWithoutWiringNone: 'DIコンテナへの登録を担うクラスからの依存を除くと、これらのコンポーネントの間に循環は残りません。',
+          cycleWithoutWiringRemains: 'DIコンテナへの登録を担うクラスからの依存を除いても、これらのコンポーネントの間に循環が残ります。',
+          wiringIgnoredNotice: '循環の検出から、DIコンテナへの登録を担うクラスからの依存を除いています（--ignore-wiring）。除いたクラス依存',
+          wiringHelp: 'DIコンテナへの登録を担うクラスとは、「このインターフェイスの中身はこのクラス」とDIコンテナに登録するクラスです。LaravelのServiceProviderなど既知の基底クラスの継承か、--composition-rootの指定で見分けます。ラベルであり、依存の良し悪しは示しません。',
           dependencyEvidence: '依存の根拠',
           noClassDependencies: 'この辺にはクラス単位の依存が記録されていません。',
           noSourceEvidence: 'ソース位置の根拠は記録されていません。',
@@ -1302,6 +1336,8 @@ final class HtmlReporter implements ReporterInterface
       const warningList = document.getElementById('warning-list');
       const cyclePanel = document.getElementById('cycle-panel');
       const cycleGroups = document.getElementById('cycle-groups');
+      const wiringPanel = document.getElementById('wiring-panel');
+      const wiringNotice = document.getElementById('wiring-notice');
       const outOfScopePanel = document.getElementById('out-of-scope-panel');
       const outOfScopeSummary = document.getElementById('out-of-scope-summary');
       const outOfScopeGroups = document.getElementById('out-of-scope-groups');
@@ -1345,6 +1381,7 @@ final class HtmlReporter implements ReporterInterface
         renderDiagnostics();
         update();
         renderOutOfScope();
+        renderWiring();
         renderCycles();
         if (selected) renderInspector(selected, selectedGroup);
       }
@@ -1751,16 +1788,34 @@ final class HtmlReporter implements ReporterInterface
         });
       }
 
+      function totalWiringCount(edges) {
+        return edges.reduce((total, edge) => total + edge.wiringCount, 0);
+      }
+
+      function renderWiring() {
+        const wiring = report.wiring;
+        wiringNotice.hidden = !wiring.ignored;
+        wiringNotice.textContent = wiring.ignored
+          ? `${t('wiringIgnoredNotice')} ${wiring.ignoredClassDependencyCount}`
+          : '';
+        wiringPanel.hidden = !wiring.ignored
+          && wiring.compositionRoots.length === 0
+          && report.cycles.every((cycle) => totalWiringCount(cycle.edges) === 0);
+      }
+
       // Every dependency between members of one cycle. Only counts are shown:
       // the smaller direction is not necessarily the unintended one.
       function renderCycleEdges(parent, edges) {
         if (edges.length === 0) return;
+        // Decided from every edge, including the ones cut off by the limit.
+        const showsWiring = totalWiringCount(edges) > 0;
         appendTextElement(parent, 'p', `${t('edgesInCycle')} (${edges.length})`, 'cycle-label');
 
         const table = document.createElement('table');
         const head = document.createElement('thead');
         const headRow = document.createElement('tr');
         ['edgeFrom', 'edgeTo', 'edgeClassDependencies', 'edgeOppositeDirection', 'edgeInRepresentativePath']
+          .concat(showsWiring ? ['edgeWiring'] : [])
           .forEach((key) => { appendTextElement(headRow, 'th', t(key)).scope = 'col'; });
         head.append(headRow);
         table.append(head);
@@ -1773,6 +1828,7 @@ final class HtmlReporter implements ReporterInterface
           appendTextElement(row, 'td', String(edge.classDependencyCount));
           appendTextElement(row, 'td', String(edge.reverseCount));
           appendTextElement(row, 'td', edge.inRepresentativePath ? t('edgeInRepresentativePathYes') : '');
+          if (showsWiring) appendTextElement(row, 'td', String(edge.wiringCount));
           body.append(row);
         });
         table.append(body);
@@ -1785,6 +1841,10 @@ final class HtmlReporter implements ReporterInterface
         const remaining = edges.length - CYCLE_EDGE_LIMIT;
         if (remaining > 0) {
           appendTextElement(parent, 'p', t('edgesOmitted', { count: remaining }), 'cycle-edges-omitted');
+        }
+        const omittedWiringCount = totalWiringCount(edges.slice(CYCLE_EDGE_LIMIT));
+        if (omittedWiringCount > 0) {
+          appendTextElement(parent, 'p', `${t('edgesOmittedWiring')} ${omittedWiringCount}`, 'cycle-edges-omitted');
         }
       }
 
@@ -1827,6 +1887,14 @@ final class HtmlReporter implements ReporterInterface
             body.append(omitted);
           }
 
+          if (totalWiringCount(cycle.edges) > 0) {
+            appendTextElement(
+              body,
+              'p',
+              t(cycle.wiringOnly ? 'cycleWithoutWiringNone' : 'cycleWithoutWiringRemains'),
+              'cycle-wiring',
+            );
+          }
           renderCycleEdges(body, cycle.edges);
 
           appendTextElement(body, 'p', t('dependencyEvidence'), 'cycle-label');
@@ -2105,14 +2173,10 @@ HTML);
      *                 evidence: list<array{kind: string, file: string, line: int}>
      *             }>
      *         }>,
-     *         edges: list<array{
-     *             from: string,
-     *             to: string,
-     *             classDependencyCount: int,
-     *             reverseCount: int,
-     *             inRepresentativePath: bool,
-     *         }>
-     *     }>
+     *         edges: list<CycleEdge>,
+     *         wiringOnly: bool
+     *     }>,
+     *     wiring: WiringSummary
      * }
      */
     private function payload(ReportData $data): array
@@ -2155,6 +2219,7 @@ HTML);
             // 上位10件の初期表示や展開はクライアント側で出し分ける。
             'outOfScopeDependencies' => $data->outOfScopeDependencies->jsonSerialize(),
             'cycles' => $data->cycleGroups(),
+            'wiring' => $data->wiringSummary(),
         ];
     }
 

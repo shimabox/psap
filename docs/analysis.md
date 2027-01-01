@@ -127,6 +127,70 @@ CaとCeがどちらも0のコンポーネントには、苦痛ゾーンや無駄
 
 循環の中の依存は、逆向きの依存があるものを先に、逆向きに比べて少ないものから順に並べます。片方の向きだけが極端に少ないところは、循環を切る場所を探す手がかりになります。ただし、少ない向きが意図しない依存とは限りません。どちらの向きを残すかは、根拠のコードを読んで判断してください。
 
+### DIコンテナへの登録を担うクラスからの依存
+
+DIコンテナへの登録を担うクラスとは、「このインターフェイスの中身はこのクラス」とDIコンテナに登録するクラスです。Laravelでは`ServiceProvider`を継承したクラスがこれにあたります。
+
+```php
+final class BillingServiceProvider extends ServiceProvider
+{
+    public function register(): void
+    {
+        $this->app->bind(InvoiceRepository::class, SqlInvoiceRepository::class);
+    }
+}
+```
+
+登録するには実装クラスの名前が必要です。そのため、`Billing`にあるこのクラスが`Infra`の`SqlInvoiceRepository`を登録し、`SqlInvoiceRepository`が`Billing`の`InvoiceRepository`を実装していると、2つのコンポーネントは循環します。psapは循環の中の依存に、DIコンテナへの登録を担うクラスからの件数を付け、それを除いたときに循環が残るかを示します。
+
+```text
+    Without dependencies from wiring classes: no cycle remains among these components
+    Edges in this cycle (2):
+      Fixture\Wiring\Only\Billing -> Fixture\Wiring\Only\Infra: 1 class dependency (1 in the opposite direction), 1 from wiring classes
+      Fixture\Wiring\Only\Infra -> Fixture\Wiring\Only\Billing: 1 class dependency (1 in the opposite direction)
+```
+
+これはラベルであり、依存の良し悪しは示しません。
+
+#### 判定の方法
+
+次の基底クラスを直接または間接に継承するクラスを対象にします。クラス名が`〜ServiceProvider`というだけでは対象にしません。
+
+- `Illuminate\Support\ServiceProvider`
+- `Illuminate\Support\AggregateServiceProvider`
+- `Illuminate\Foundation\Support\Providers\AuthServiceProvider`
+- `Illuminate\Foundation\Support\Providers\EventServiceProvider`
+- `Illuminate\Foundation\Support\Providers\RouteServiceProvider`
+- `Symfony\Component\HttpKernel\Bundle\Bundle`
+- `Symfony\Component\HttpKernel\Bundle\AbstractBundle`
+- `Symfony\Component\DependencyInjection\Extension\Extension`
+- `Symfony\Component\DependencyInjection\Extension\AbstractExtension`
+- `Symfony\Component\HttpKernel\DependencyInjection\Extension`
+- `Symfony\Component\HttpKernel\DependencyInjection\ConfigurableExtension`
+
+継承は解析対象のコードだけでたどります。解析対象外の独自の基底クラスを挟んでいる場合や、何も継承しないクラスで登録している場合は、`--composition-root`でFQCNを指定します。指定した型そのものと、それを継承するクラスが対象に加わります。指定したインターフェイスを実装するだけのクラスは対象になりません。
+
+```bash
+psap analyze src/ --composition-root 'App\Support\BaseProvider'
+```
+
+次の点に注意してください。
+
+- traitの中に書いた依存は、DIコンテナへの登録を担うクラスが使うtraitであっても対象になりません。traitを`--composition-root`で指定した場合は対象になります
+- DIコンテナへの登録を担うクラスからtraitへの依存（`trait_use`）は数えます
+- 同じFQCNの宣言が複数あり、親が違う場合は、どれか1つの親が当たれば対象になります
+- 同じFQCNの宣言が複数あり、`class`と`interface`のように種別が違う場合は、先に読んだ宣言の種別に従います
+
+#### 循環の検出から除く
+
+`--ignore-wiring`を付けると、DIコンテナへの登録を担うクラスからの依存を除いて循環を検出します。除いたことと件数は、すべての形式で確認できます。
+
+```text
+Cycle detection: ignored 1 class dependency from 1 wiring class (--ignore-wiring)
+```
+
+除くのは循環の検出だけです。Ca、Ce、I、A、Dと、依存グラフには、すべての依存を含めます。`--fail-on-cycle`は残った循環だけで判定します。
+
 ## 解析対象外依存
 
 Ca、Ce、I、A、Dは解析対象クラス同士の依存だけで計算します。FQCNとコンポーネントの対応表に載っていない依存先は指標から外れます。この外れた依存を「解析対象外依存」と呼び、別枠で集計して出力します。指標そのものには影響しません。
@@ -173,11 +237,28 @@ docblockでは配列、generic、union、intersection、nullable型を分解し�
 
 ターミナルで結果を確認するための形式です。解析カバレッジ、指標、問題領域、循環経路、循環の中の依存（上位5本）、解析対象外依存の件数と名前空間の上位5件を表示します。`-v`を付けると所属クラスと、循環の中の依存すべてと、解析対象外依存のコンポーネント別内訳とコード位置も表示します。
 
+循環の中にDIコンテナへの登録を担うクラスからの依存があるときは、その件数と、除いたときに循環が残るかも表示します。`--ignore-wiring`を付けたときは、除いた件数をヘッダーに表示します。
+
 ### json
 
 他のツールから処理するための形式です。`fileCoverage`、`diagnostics`、全コンポーネント、クラス間依存、循環、依存根拠を含みます。`fileCoverage.analysisCoverage`は0から1の数値で、Selectedが0件の場合は`null`です。
 
 循環の中の依存は`cycleGroups[].edges`に全部入ります。`classDependencyCount`はその向きのクラス依存の数、`reverseCount`は逆向きの数です。根拠は`dependencies`から、`from`と`to`が同じものを引いてください。
+
+DIコンテナへの登録を担うクラスについては、次のキーを常に出します。
+
+| キー | 内容 |
+|---|---|
+| `cycleGroups[].edges[].wiringCount` | `classDependencyCount`のうち、DIコンテナへの登録を担うクラスからの数 |
+| `cycleGroups[].wiringOnly` | DIコンテナへの登録を担うクラスからの依存を除くと、そのグループに循環が残らなければ`true` |
+| `wiring.ignored` | `--ignore-wiring`を付けたか |
+| `wiring.compositionRoots` | `--composition-root`で指定した名前 |
+| `wiring.classCount` / `wiring.classes` | DIコンテナへの登録を担うクラスの数とFQCN。循環に関係しないものも含む |
+| `wiring.ignoredClassDependencyCount` | `--ignore-wiring`で循環の検出から除いた、コンポーネント間のクラス依存の数 |
+
+`--ignore-wiring`を付けると、`cycleGroups[].edges[]`の`classDependencyCount`と`reverseCount`は除いた後の数になります。トップレベルの`dependencies`は全体のままなので、数が合わないことがあります。除いた依存はもう循環の中にないため、`wiringCount`は`0`、`wiringOnly`は`false`になります。
+
+このとき、代表経路の根拠は`cycleGroups[].dependencies`にあり、除いた依存は入りません。代表経路にない依存の根拠をトップレベルの`dependencies`から引くときは、`dependencies[].classDependencies[]`のうち、`from`が`wiring.classes`にあるものを除いてください。
 
 解析対象外依存は`outOfScopeDependencies`に入ります。`groups`は全体サマリ、`components[].groups[].evidence`にコード位置の全量が入ります。0件でもキーと空配列を出します。
 
@@ -188,7 +269,7 @@ docblockでは配列、generic、union、intersection、nullable型を分解し�
 - 解析条件と概要
 - 解析カバレッジ
 - 優先して確認する箇所
-- 循環依存とコード位置。循環の中の依存は上位20本までの表にし、代表経路にないもののうち逆向きのある上位3本は根拠も出す
+- 循環依存とコード位置。循環の中の依存は上位20本までの表にし、代表経路にないもののうち逆向きのある上位3本は根拠も出す。DIコンテナへの登録を担うクラスからの依存があるときは、件数の列と、除いたときに循環が残るかも出す
 - 依存の多いコンポーネント
 - 解析対象外依存。既定は全体の件数と、名前空間とコンポーネントの上位10件ずつ。全件とコード位置は`-v`か`--format json`で出す（`-v`のコード位置は名前空間グループごとに3件まで）
 - 全コンポーネントの指標
@@ -204,6 +285,8 @@ Mermaidの`quadrantChart`では円弧を描けないため、苦痛ゾーンと�
 
 循環依存に含まれるコンポーネントは、点のラベルに`[cycle]`を付け、通常より大きい赤い太枠の点として強調します。これは循環経路そのものではなく、I/A上で循環に関与するコンポーネントを見つけるための表示です。クラス依存やコード位置を含む循環の詳細は、text、markdown、JSON、PlantUMLで確認できます。
 
+`--ignore-wiring`を付けると、`[cycle]`と赤い点は残った循環だけに付きます。除いたことと件数は、図ではなく標準エラーに出します。
+
 ### html
 
 IとAの散布図を、ブラウザで探索できる自己完結HTMLとして生成します。外部通信やCDNは使いません。
@@ -214,7 +297,8 @@ IとAの散布図を、ブラウザで探索できる自己完結HTMLとして�
 - コンポーネント名やクラス名の検索、ゾーン、最小Dによる絞り込み
 - 同じ座標のコンポーネントをひとつの積層点として表示し、詳細欄から個別に選択
 - 循環依存がある場合、循環グループ数、代表となる最短経路、コンポーネント間・クラス間の依存、依存を検出したファイルと行番号を表示
-- 循環の中の依存を、向きごとのクラス依存の数とともに上位20本まで表で表示
+- 循環の中の依存を、向きごとのクラス依存の数とともに上位20本まで表で表示。DIコンテナへの登録を担うクラスからの依存があるときは、件数の列と、除いたときに循環が残るかも表示
+- `--ignore-wiring`を付けたとき、除いたことと件数を、循環が0件でも表示
 - 循環に含まれるコンポーネントを選ぶと詳細欄に通知し、該当する循環グループへ移動
 - 解析対象外依存を、全体の件数、名前空間ごとのクラス数と参照元クラス数、コンポーネント別の内訳、依存種別とコード位置つきの根拠として表示
 - 発見、選択、解析、除外、スキップしたPHPファイル数と解析カバレッジを表示
@@ -229,6 +313,8 @@ HTMLでは、実際のゾーン判定と同じく、`(0, 0)`と`(1, 1)`を中心
 ### plantuml
 
 コンポーネントの依存グラフ、指標、循環依存を図示します。
+
+`--ignore-wiring`を付けても、エッジは全体のまま描きます。赤い線は残った循環だけに付きます。除いたことと件数は、図ではなく標準エラーに出します。
 
 `.puml`ファイルの生成と、PlantUML/Graphvizによる画像化は別工程です。依存関係が多い大規模な解析結果では、PlantUMLは多数のノードとエッジの配置を計算するため、I/A上へ点を配置するMermaidよりも画像化のCPU時間やメモリ消費が大きくなる場合があります。そのため、解析と`.puml`の生成に成功していても、画像化に長時間を要したり、完了しなかったりすることがあります。
 
@@ -247,7 +333,9 @@ HTMLでは、実際のゾーン判定と同じく、`(0, 0)`と`(1, 1)`を中心
 - Overview: 統計カード（コンポーネント数、プロット数、循環グループ数、解析対象外依存のクラス数）、解析カバレッジ、Dの大きいコンポーネント、解析対象外依存の要約
 - Interactive I/A: html形式のレポートをそのまま埋め込み。表示言語はポータルのセレクターに追従
 - Diagrams: 同梱のMermaidでI/A象限チャートと依存フローチャートをブラウザ内描画
-- Cycles: 循環グループごとの代表経路、循環の中の依存（上位20本）、コンポーネント間・クラス間の依存、コード位置
+- Cycles: 循環グループごとの代表経路、循環の中の依存（上位20本）、コンポーネント間・クラス間の依存、コード位置。DIコンテナへの登録を担うクラスからの依存は、html形式と同じ内容を表示
 - Sources: Mermaid、PlantUML、Markdownのソースをコピー／ダウンロード。Markdownの解析対象外依存は、件数と上位10件ずつの要約
 
 Overviewの解析対象外依存は要約のため件数を打ち切ります。名前空間は10件、コンポーネントは10件、各名前空間の根拠は3件までを表示し、超えた分は件数だけを示します。全件はInteractive I/Aタブで確認します。0件の場合もセクションは消さず0件と表示します。
+
+`--ignore-wiring`を付けると、除いたことと件数をOverviewとCyclesに表示します。Diagramsの依存フローチャートは、エッジを全体のまま描き、残った循環だけを強調します。
