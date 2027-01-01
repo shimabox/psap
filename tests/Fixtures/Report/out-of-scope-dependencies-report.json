@@ -154,6 +154,11 @@
         "classes": [],
         "ignoredClassDependencyCount": 0
     },
+    "classEnums": {
+        "enumBases": [],
+        "classCount": 0,
+        "classes": []
+    },
     "fileCoverage": null,
     "diagnostics": [],
     "warnings": []

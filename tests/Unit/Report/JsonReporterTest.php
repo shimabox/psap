@@ -70,6 +70,10 @@ use Psap\Report\ReportData;
  *         abstractness: float,
  *         distance: float|null,
  *         zone: string|null,
+ *         exposedTypeCount: int|null,
+ *         exposedAbstractness: float|int|null,
+ *         exposedDistance: float|int|null,
+ *         exposedZone: string|null,
  *         classes: list<array{fqcn: string, kind: string}>,
  *     }>,
  *     dependencies: list<Dependency>,
@@ -85,6 +89,7 @@ use Psap\Report\ReportData;
  *         classes: list<string>,
  *         ignoredClassDependencyCount: int,
  *     },
+ *     classEnums: array{enumBases: list<string>, classCount: int, classes: list<string>},
  *     fileCoverage: array{discovered: int, selected: int, analyzed: int, excluded: int, skipped: int, analysisCoverage: float|int|null}|null,
  *     diagnostics: list<array{
  *         code: string,
@@ -167,6 +172,114 @@ final class JsonReporterTest extends TestCase
 
         self::assertSame('pain', $decoded['components'][0]['zone']);
         self::assertSame('useless', $decoded['components'][1]['zone']);
+    }
+
+    public function testEncodesExposedAbstractnessBetweenZoneAndClasses(): void
+    {
+        $metrics = [
+            $this->metrics(
+                'App\\Domain',
+                ca: 2,
+                ce: 0,
+                instability: 0.0,
+                abstractness: 0.1,
+                distance: 0.9,
+                zone: Zone::Pain,
+                exposedTypeCount: 3,
+                exposedAbstractness: 1 / 3,
+                exposedDistance: 2 / 3,
+                exposedZone: Zone::Pain,
+            ),
+            $this->metrics(
+                'App\\Port',
+                ca: 1,
+                ce: 9,
+                instability: 0.9,
+                abstractness: 0.0,
+                distance: 0.1,
+                zone: Zone::None,
+                exposedTypeCount: 1,
+                exposedAbstractness: 1.0,
+                exposedDistance: 0.9,
+                exposedZone: Zone::Useless,
+            ),
+        ];
+        $data = new ReportData($metrics, MetricsSummary::from($metrics), []);
+
+        $decoded = $this->decode((new JsonReporter())->render($data));
+
+        self::assertSame([
+            'name', 'classCount', 'metricsEvaluable', 'ca', 'ce', 'instability', 'abstractness', 'distance', 'zone',
+            'exposedTypeCount', 'exposedAbstractness', 'exposedDistance', 'exposedZone', 'classes',
+        ], array_keys($decoded['components'][0]));
+        self::assertSame(3, $decoded['components'][0]['exposedTypeCount']);
+        self::assertSame(0.3333, $decoded['components'][0]['exposedAbstractness']);
+        self::assertSame(0.6667, $decoded['components'][0]['exposedDistance']);
+        self::assertSame('pain', $decoded['components'][0]['exposedZone']);
+        self::assertSame('useless', $decoded['components'][1]['exposedZone']);
+    }
+
+    public function testEncodesThreeKindsOfNullForExposedAbstractness(): void
+    {
+        $metrics = [
+            $this->metrics('App\\Single', 0, 0, 0.0, 0.25, 0.75, Zone::None, dependencyMetricsEvaluable: false),
+            $this->metrics('App\\Unreferenced', 0, 1, 1.0, 0.0, 0.0, Zone::None),
+            $this->metrics(
+                'App\\NoZone',
+                ca: 1,
+                ce: 0,
+                instability: 0.0,
+                abstractness: 0.0,
+                distance: 1.0,
+                zone: Zone::Pain,
+                exposedTypeCount: 1,
+                exposedAbstractness: 1.0,
+                exposedDistance: 0.0,
+                exposedZone: Zone::None,
+            ),
+        ];
+        $data = new ReportData($metrics, MetricsSummary::from($metrics), []);
+
+        $decoded = $this->decode((new JsonReporter())->render($data));
+        $exposed = array_map(static fn (array $component): array => [
+            $component['exposedTypeCount'],
+            $component['exposedAbstractness'],
+            $component['exposedDistance'],
+            $component['exposedZone'],
+        ], $decoded['components']);
+
+        // 評価できない、参照されている型がない、どちらのゾーンでもない
+        self::assertSame([[null, null, null, null], [0, null, null, null], [1, 1, 0, null]], $exposed);
+    }
+
+    public function testEncodesClassEnumsBetweenWiringAndFileCoverage(): void
+    {
+        $data = new ReportData(
+            [],
+            MetricsSummary::from([]),
+            [],
+            enumBases: ['App\\Support\\BaseEnum'],
+            classEnums: ['App\\Order\\Status', 'App\\Shop\\Color'],
+        );
+
+        $decoded = $this->decode((new JsonReporter())->render($data));
+
+        self::assertSame([
+            'summary', 'components', 'dependencies', 'outOfScopeDependencies', 'cycles', 'cyclePaths', 'cycleGroups',
+            'cycleBaselineComparison', 'wiring', 'classEnums', 'fileCoverage', 'diagnostics', 'warnings',
+        ], array_keys($decoded));
+        self::assertSame([
+            'enumBases' => ['App\\Support\\BaseEnum'],
+            'classCount' => 2,
+            'classes' => ['App\\Order\\Status', 'App\\Shop\\Color'],
+        ], $decoded['classEnums']);
+    }
+
+    public function testEncodesEmptyClassEnumsByDefault(): void
+    {
+        $decoded = $this->decode((new JsonReporter())->render(new ReportData([], MetricsSummary::from([]), [])));
+
+        self::assertSame(['enumBases' => [], 'classCount' => 0, 'classes' => []], $decoded['classEnums']);
     }
 
     public function testAlwaysIncludesAllClassesRegardlessOfZone(): void
@@ -512,6 +625,10 @@ final class JsonReporterTest extends TestCase
         Zone $zone,
         array $classInfos = [],
         bool $dependencyMetricsEvaluable = true,
+        int $exposedTypeCount = 0,
+        ?float $exposedAbstractness = null,
+        ?float $exposedDistance = null,
+        ?Zone $exposedZone = null,
     ): ComponentMetrics {
         return new ComponentMetrics(
             component: new Component($name, $classInfos),
@@ -522,6 +639,10 @@ final class JsonReporterTest extends TestCase
             distance: $distance,
             zone: $zone,
             dependencyMetricsEvaluable: $dependencyMetricsEvaluable,
+            exposedTypeCount: $exposedTypeCount,
+            exposedAbstractness: $exposedAbstractness,
+            exposedDistance: $exposedDistance,
+            exposedZone: $exposedZone,
         );
     }
 }

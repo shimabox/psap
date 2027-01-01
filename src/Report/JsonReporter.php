@@ -45,6 +45,11 @@ final class JsonReporter implements ReporterInterface
                 'resolvedCycles' => $data->cycleBaselineComparison->resolvedCycles,
             ],
             'wiring' => $data->wiringSummary(),
+            'classEnums' => [
+                'enumBases' => $data->enumBases,
+                'classCount' => count($data->classEnums),
+                'classes' => $data->classEnums,
+            ],
             'fileCoverage' => $data->analysisCoverage === null ? null : [
                 'discovered' => $data->analysisCoverage->discovered,
                 'selected' => $data->analysisCoverage->selected,
@@ -80,6 +85,10 @@ final class JsonReporter implements ReporterInterface
      *     abstractness: float,
      *     distance: float|null,
      *     zone: string|null,
+     *     exposedTypeCount: int|null,
+     *     exposedAbstractness: float|null,
+     *     exposedDistance: float|null,
+     *     exposedZone: string|null,
      *     classes: list<array{fqcn: string, kind: string}>,
      * }
      */
@@ -95,6 +104,10 @@ final class JsonReporter implements ReporterInterface
             'abstractness' => round($metrics->abstractness, self::ROUND_PRECISION),
             'distance' => $metrics->dependencyMetricsEvaluable ? round($metrics->distance, self::ROUND_PRECISION) : null,
             'zone' => $this->zoneValue($metrics->zone),
+            'exposedTypeCount' => $metrics->dependencyMetricsEvaluable ? $metrics->exposedTypeCount : null,
+            'exposedAbstractness' => $this->rounded($metrics->exposedAbstractness),
+            'exposedDistance' => $this->rounded($metrics->exposedDistance),
+            'exposedZone' => $metrics->exposedZone === null ? null : $this->zoneValue($metrics->exposedZone),
             'classes' => array_map($this->classPayload(...), $metrics->component->classInfos),
         ];
     }

@@ -40,6 +40,10 @@ use Symfony\Component\Console\Tester\CommandTester;
  *         abstractness: float,
  *         distance: float|null,
  *         zone: string|null,
+ *         exposedTypeCount: int|null,
+ *         exposedAbstractness: float|int|null,
+ *         exposedDistance: float|int|null,
+ *         exposedZone: string|null,
  *         classes: list<array{fqcn: string, kind: string}>,
  *     }>,
  *     dependencies: list<Dependency>,
@@ -72,6 +76,7 @@ use Symfony\Component\Console\Tester\CommandTester;
  *         classes: list<string>,
  *         ignoredClassDependencyCount: int,
  *     },
+ *     classEnums: array{enumBases: list<string>, classCount: int, classes: list<string>},
  *     fileCoverage: array{discovered: int, selected: int, analyzed: int, excluded: int, skipped: int, analysisCoverage: float|int|null}|null,
  *     diagnostics: list<array{
  *         code: string,
@@ -1230,7 +1235,11 @@ final class AnalyzeCommandTest extends TestCase
         foreach ($optionSets as $options) {
             $actual = $this->wiringReport($fixture, $options);
 
-            self::assertSame($expected['components'], $actual['components']);
+            // 利用元から見える抽象度だけは、--ignore-wiring で変わる
+            self::assertSame(
+                array_map($this->withoutExposedValues(...), $expected['components']),
+                array_map($this->withoutExposedValues(...), $actual['components']),
+            );
             self::assertSame($expected['summary'], $actual['summary']);
             self::assertSame($expected['dependencies'], $actual['dependencies']);
             self::assertSame($expected['outOfScopeDependencies'], $actual['outOfScopeDependencies']);
@@ -2328,6 +2337,22 @@ final class AnalyzeCommandTest extends TestCase
     private function wiringReport(string $fixture, array $options = []): array
     {
         return $this->decodeJson($this->analyzeWiring($fixture, ['--format' => 'json', ...$options])->getDisplay());
+    }
+
+    /**
+     * @param value-of<JsonReport['components']> $component
+     * @return array<string, bool|float|int|string|list<array{fqcn: string, kind: string}>|null>
+     */
+    private function withoutExposedValues(array $component): array
+    {
+        unset(
+            $component['exposedTypeCount'],
+            $component['exposedAbstractness'],
+            $component['exposedDistance'],
+            $component['exposedZone'],
+        );
+
+        return $component;
     }
 
     /**
