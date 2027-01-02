@@ -550,6 +550,227 @@ final class MarkdownReporterTest extends TestCase
         self::assertStringContainsString("| `Vendor\\Ns01` | 1 | 1 |\n\nRun with ", $section);
     }
 
+    public function testOmitsExposedAbstractnessWhenNoZoneDiffers(): void
+    {
+        $metrics = [$this->sameZone(), $this->unreferenced()];
+        $output = (new MarkdownReporter())->render($this->exposedData($metrics));
+
+        self::assertStringNotContainsString('Exposed', $output);
+    }
+
+    public function testShowsOnlyComponentsWhoseZoneDiffersBetweenMetricsAndDiagnostics(): void
+    {
+        // 苦痛ゾーンから外れる向きと、入る向きの両方を、渡した順に出す
+        $metrics = [$this->leavingPainZone(), $this->sameZone(), $this->enteringPainZone(), $this->unreferenced()];
+        $output = (new MarkdownReporter())->render($this->exposedData($metrics));
+
+        self::assertSame(
+            <<<'MARKDOWN'
+                ## Exposed Abstractness
+
+                Only types referenced from other components are counted. Interfaces, abstract classes and enums count as abstract. This value is separate from A. Listed components are those whose zone differs.
+
+                | Component | Exposed types | Exposed A | Exposed D | Zone | Exposed zone |
+                |---|---:|---:|---:|---|---|
+                | `App\Billing` | 1 of 11 | 1.00 | 0.00 | pain |  |
+                | `App\Style` | 1 of 3 | 0.00 | 0.67 |  | pain |
+
+
+                MARKDOWN,
+            $this->exposedSection($output),
+        );
+        self::assertSame(
+            ['Component Metrics', 'Exposed Abstractness', 'Diagnostics', 'Interpretation Notes'],
+            array_slice($this->headings($output), -4),
+        );
+    }
+
+    public function testShowsExposedAbstractnessOfEveryComponentWhenVerbose(): void
+    {
+        $metrics = [$this->leavingPainZone(), $this->sameZone(), $this->unreferenced()];
+        $output = (new MarkdownReporter(verbose: true))->render($this->exposedData($metrics));
+
+        self::assertSame(
+            <<<'MARKDOWN'
+                ## Exposed Abstractness
+
+                Only types referenced from other components are counted. Interfaces, abstract classes and enums count as abstract. This value is separate from A.
+
+                | Component | Exposed types | Exposed A | Exposed D | Zone | Exposed zone |
+                |---|---:|---:|---:|---|---|
+                | `App\Billing` | 1 of 11 | 1.00 | 0.00 | pain |  |
+                | `App\Legacy` | 2 of 2 | 0.00 | 1.00 | pain | pain |
+                | `App\Unreferenced` | 0 of 3 | N/A | N/A | uselessness | N/A |
+
+
+                MARKDOWN,
+            $this->exposedSection($output),
+        );
+    }
+
+    public function testShowsExposedAbstractnessAsNotApplicableWhenUnevaluable(): void
+    {
+        $data = $this->exposedData([
+            $this->metrics('App', 0, 0, 0.0, 0.25, 0.75, Zone::None, 'App\\User', dependencyMetricsEvaluable: false),
+        ]);
+
+        self::assertStringNotContainsString('Exposed', (new MarkdownReporter())->render($data));
+        self::assertStringContainsString(
+            "\n| `App` | N/A | N/A | N/A |  | N/A |\n",
+            $this->exposedSection((new MarkdownReporter(verbose: true))->render($data)),
+        );
+    }
+
+    public function testOmitsExposedAbstractnessWithoutComponentsEvenWhenVerbose(): void
+    {
+        $output = (new MarkdownReporter(verbose: true))->render($this->exposedData([], ignoreWiring: true));
+
+        self::assertStringNotContainsString('Exposed', $output);
+        self::assertStringNotContainsString('References from wiring classes', $output);
+    }
+
+    public function testTellsThatReferencesFromWiringClassesAreNotCounted(): void
+    {
+        $data = $this->exposedData([$this->leavingPainZone()], ignoreWiring: true);
+        $suffix = " References from wiring classes are not counted (--ignore-wiring).\n\n| Component |";
+
+        self::assertStringContainsString(
+            'Listed components are those whose zone differs.' . $suffix,
+            $this->exposedSection((new MarkdownReporter())->render($data)),
+        );
+        self::assertStringContainsString(
+            'This value is separate from A.' . $suffix,
+            $this->exposedSection((new MarkdownReporter(verbose: true))->render($data)),
+        );
+    }
+
+    public function testEndsInterpretationNotesWithExposedAbstractness(): void
+    {
+        $note = '- Exposed abstractness does not see references from code outside the analysis scope.'
+            . ' It does not change A, D, zones, --threshold or the exit code.';
+
+        $output = (new MarkdownReporter())->render($this->exposedData([$this->leavingPainZone()]));
+        self::assertStringEndsWith("PHP built-in types are excluded from that count.\n" . $note, $output);
+
+        $output = (new MarkdownReporter())->render($this->exposedData([$this->leavingPainZone()], ignoreWiring: true));
+        self::assertStringEndsWith("A and D always include these dependencies.\n" . $note, $output);
+
+        $output = (new MarkdownReporter(verbose: true))->render($this->exposedData([$this->sameZone()]));
+        self::assertStringEndsWith("\n" . $note, $output);
+    }
+
+    public function testExposedAbstractnessDoesNotChangeOtherSections(): void
+    {
+        $with = [$this->leavingPainZone(), $this->enteringPainZone()];
+        $without = array_map(static fn (ComponentMetrics $metrics): ComponentMetrics => new ComponentMetrics(
+            $metrics->component,
+            $metrics->ca,
+            $metrics->ce,
+            $metrics->instability,
+            $metrics->abstractness,
+            $metrics->distance,
+            $metrics->zone,
+        ), $with);
+
+        $actual = (new MarkdownReporter())->render($this->exposedData($with));
+        $expected = (new MarkdownReporter())->render($this->exposedData($without));
+
+        self::assertStringContainsString(
+            "## Review Priorities\n\n1. Review `App\\Billing` in the pain zone with D=0.91.\n\n",
+            $actual,
+        );
+        $notePosition = strrpos($actual, "\n- Exposed abstractness does not see");
+        self::assertNotFalse($notePosition);
+        self::assertSame(
+            $expected,
+            str_replace($this->exposedSection($actual), '', substr($actual, 0, $notePosition)),
+        );
+    }
+
+    /**
+     * 診断が1つあるレポートのデータ。
+     *
+     * @param list<ComponentMetrics> $metrics
+     */
+    private function exposedData(array $metrics, bool $ignoreWiring = false): ReportData
+    {
+        return new ReportData(
+            $metrics,
+            MetricsSummary::from($metrics),
+            [],
+            diagnostics: [new Diagnostic(
+                code: DiagnosticCode::AnalysisNoTypes,
+                severity: DiagnosticSeverity::Warning,
+                actions: [DiagnosticAction::ReviewSourcePaths],
+            )],
+            ignoreWiring: $ignoreWiring,
+        );
+    }
+
+    /**
+     * 利用元から見える抽象度の節だけを、次の `## ` 見出しの直前まで切り出す。
+     */
+    private function exposedSection(string $output): string
+    {
+        $start = strpos($output, "\n## Exposed Abstractness\n");
+        self::assertNotFalse($start);
+        $end = strpos($output, "\n## ", $start + 1);
+        self::assertNotFalse($end);
+
+        return substr($output, $start + 1, $end - $start);
+    }
+
+    /** @return list<string> */
+    private function headings(string $output): array
+    {
+        preg_match_all('/^## (.+)$/m', $output, $matches);
+
+        return $matches[1];
+    }
+
+    /** 全部の型では苦痛ゾーン、参照されている型だけでは外れる */
+    private function leavingPainZone(): ComponentMetrics
+    {
+        return $this->exposedComponent('App\\Billing', 11, [1, 0, 0.0, 1 / 11, 10 / 11, Zone::Pain], [1, 1.0, 0.0, Zone::None]);
+    }
+
+    /** 全部の型ではゾーンの外、参照されている型だけでは苦痛ゾーンに入る */
+    private function enteringPainZone(): ComponentMetrics
+    {
+        return $this->exposedComponent('App\\Style', 3, [2, 1, 1 / 3, 2 / 3, 0.0, Zone::None], [1, 0.0, 2 / 3, Zone::Pain]);
+    }
+
+    private function sameZone(): ComponentMetrics
+    {
+        return $this->exposedComponent('App\\Legacy', 2, [2, 0, 0.0, 0.0, 1.0, Zone::Pain], [2, 0.0, 1.0, Zone::Pain]);
+    }
+
+    private function unreferenced(): ComponentMetrics
+    {
+        return $this->exposedComponent('App\\Unreferenced', 3, [0, 1, 1.0, 0.8, 0.8, Zone::Useless], [0, null, null, null]);
+    }
+
+    /**
+     * @param array{int, int, float, float, float, Zone} $existing Ca、Ce、I、A、D、ゾーン
+     * @param array{int, float|null, float|null, Zone|null} $exposed 利用元から見える型の数、抽象度、距離、ゾーン
+     */
+    private function exposedComponent(string $name, int $typeCount, array $existing, array $exposed): ComponentMetrics
+    {
+        $classInfos = [];
+        for ($number = 1; $number <= $typeCount; $number++) {
+            $classInfos[] = new ClassInfo($name . '\\Type' . $number, TypeKind::ConcreteClass, '/dummy.php', []);
+        }
+
+        return new ComponentMetrics(
+            new Component($name, $classInfos),
+            ...$existing,
+            exposedTypeCount: $exposed[0],
+            exposedAbstractness: $exposed[1],
+            exposedDistance: $exposed[2],
+            exposedZone: $exposed[3],
+        );
+    }
+
     private function priorityData(
         Zone $infraZone,
         bool $cyclic,

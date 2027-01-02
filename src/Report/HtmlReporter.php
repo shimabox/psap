@@ -523,6 +523,7 @@ final class HtmlReporter implements ReporterInterface
       font-size: .7rem;
       line-height: 1.45;
     }
+    .exposed-note { margin: 0 0 6px; color: var(--muted); font-size: .8rem; }
     .class-heading { margin: 20px 0 8px; font-size: .8rem; letter-spacing: .06em; text-transform: uppercase; }
     .class-list, .coordinate-list { margin: 0; padding: 0; list-style: none; }
     .class-list { max-height: 390px; overflow: auto; border-top: 1px solid var(--grid); }
@@ -1128,6 +1129,17 @@ final class HtmlReporter implements ReporterInterface
           metricCeHelp: 'Number of classes in this component that depend on external classes. Higher means it relies on more outside classes.',
           metricTypesName: 'Types',
           metricTypesHelp: 'Number of class, interface, abstract class, enum, and trait declarations in this component.',
+          exposedTypes: 'Exposed types',
+          exposedA: 'Exposed A',
+          exposedD: 'Exposed D',
+          metricExposedTypesName: 'Exposed types',
+          metricExposedTypesHelp: 'Types referenced from other components / all types in this component.',
+          metricExposedAName: 'Exposed abstractness',
+          metricExposedAHelp: 'Interfaces, abstract classes and enums / exposed types. This value is separate from abstractness (A). N/A when no type is referenced from other components.',
+          metricExposedDName: 'Distance by exposed abstractness',
+          metricExposedDHelp: '|Exposed A + I - 1|. Exposed A is separate from abstractness (A). N/A when no type is referenced from other components.',
+          exposedZone: 'Zone by exposed types: {zone}',
+          exposedWiringIgnored: 'References from wiring classes are not counted (--ignore-wiring).',
           pointLabel: '{name}. I {i}, A {a}, D {d}',
           stackedPointLabel: '{count} components at I {i}, A {a}',
           sameCoordinates: '{name} + {count} at same coordinates',
@@ -1277,6 +1289,17 @@ final class HtmlReporter implements ReporterInterface
           metricCeHelp: '外部クラスに依存する、このコンポーネント内のクラスの数です。大きいほど多くの外部クラスを使っています。',
           metricTypesName: '型数',
           metricTypesHelp: 'このコンポーネントに含まれるクラス、インターフェース、抽象クラス、enum、トレイトの宣言数です。',
+          exposedTypes: '見える型',
+          exposedA: '見える型のA',
+          exposedD: '見える型のD',
+          metricExposedTypesName: '利用元から見える型',
+          metricExposedTypesHelp: 'ほかのコンポーネントから参照されている型の数 / このコンポーネントの総型数です。',
+          metricExposedAName: '利用元から見える抽象度',
+          metricExposedAHelp: '利用元から見える型のうち、インターフェース、抽象クラス、enumの割合です。抽象度 (A) とは別の値です。ほかのコンポーネントから参照されている型がなければN/Aです。',
+          metricExposedDName: '利用元から見える抽象度での主系列からの距離',
+          metricExposedDHelp: '|利用元から見える抽象度 + I - 1|。利用元から見える抽象度は、抽象度 (A) とは別の値です。ほかのコンポーネントから参照されている型がなければN/Aです。',
+          exposedZone: '利用元から見える型での判定: {zone}',
+          exposedWiringIgnored: 'DIコンテナへの登録を担うクラスからの参照は数えていません（--ignore-wiring）。',
           pointLabel: '{name}。I {i}、A {a}、D {d}',
           stackedPointLabel: '同じ座標に{count}コンポーネント。I {i}、A {a}',
           sameCoordinates: '{name} 他{count}件（同じ座標）',
@@ -1973,8 +1996,22 @@ final class HtmlReporter implements ReporterInterface
           { key: 'metricCa', label: 'Ca', displayValue: String(component.ca) },
           { key: 'metricCe', label: 'Ce', displayValue: String(component.ce) },
           { key: 'metricTypes', label: t('types'), displayValue: String(component.classCount) },
+          {
+            key: 'metricExposedTypes',
+            label: t('exposedTypes'),
+            displayValue: component.exposedTypeCount === null ? 'N/A' : `${component.exposedTypeCount} / ${component.classCount}`,
+          },
+          { key: 'metricExposedA', label: t('exposedA'), displayValue: value(component.exposedAbstractness) },
+          { key: 'metricExposedD', label: t('exposedD'), displayValue: value(component.exposedDistance) },
         ].forEach((definition) => appendMetric(metrics, definition));
         inspector.append(metrics);
+        // 0 も値なので、真偽値ではなく null かどうかで見分ける
+        if (component.exposedAbstractness !== null) {
+          appendTextElement(inspector, 'p', t('exposedZone', { zone: zoneName(component.exposedZone) }), 'exposed-note');
+        }
+        if (report.wiring.ignored) {
+          appendTextElement(inspector, 'p', t('exposedWiringIgnored'), 'exposed-note');
+        }
 
         if (coordinateGroup.length > 1) {
           appendTextElement(inspector, 'h3', t('componentsSharePoint', { count: coordinateGroup.length }), 'class-heading');
@@ -2138,6 +2175,10 @@ HTML);
      *         abstractness: float,
      *         distance: float|null,
      *         zone: 'pain'|'useless'|null,
+     *         exposedTypeCount: int|null,
+     *         exposedAbstractness: float|null,
+     *         exposedDistance: float|null,
+     *         exposedZone: 'pain'|'useless'|null,
      *         classes: list<array{fqcn: string, kind: string}>
      *     }>,
      *     outOfScopeDependencies: array{
@@ -2234,6 +2275,10 @@ HTML);
      *     abstractness: float,
      *     distance: float|null,
      *     zone: 'pain'|'useless'|null,
+     *     exposedTypeCount: int|null,
+     *     exposedAbstractness: float|null,
+     *     exposedDistance: float|null,
+     *     exposedZone: 'pain'|'useless'|null,
      *     classes: list<array{fqcn: string, kind: string}>
      * }
      */
@@ -2254,6 +2299,14 @@ HTML);
                 Zone::Pain => 'pain',
                 Zone::Useless => 'useless',
                 Zone::None => null,
+            },
+            'exposedTypeCount' => $evaluable ? $metrics->exposedTypeCount : null,
+            'exposedAbstractness' => $metrics->exposedAbstractness === null ? null : round($metrics->exposedAbstractness, 4),
+            'exposedDistance' => $metrics->exposedDistance === null ? null : round($metrics->exposedDistance, 4),
+            'exposedZone' => match ($metrics->exposedZone) {
+                Zone::Pain => 'pain',
+                Zone::Useless => 'useless',
+                Zone::None, null => null,
             },
             'classes' => array_map(
                 static fn ($classInfo): array => [

@@ -472,6 +472,248 @@ final class TextReporterTest extends TestCase
         self::assertStringContainsString('  ... and 1 more namespaces', $output);
     }
 
+    public function testOmitsExposedAbstractnessWhenNoZoneDiffers(): void
+    {
+        $output = $this->renderCycle([$this->sameZone(), $this->unreferenced()]);
+
+        self::assertStringNotContainsString('Exposed', $output);
+        self::assertStringContainsString("variance(D)=0.01\n\nCycles (ADP violation):\n", $output);
+    }
+
+    public function testShowsOnlyComponentsWhoseZoneDiffersBetweenStatisticsAndCycles(): void
+    {
+        $output = $this->renderCycle([
+            $this->leavingPainZone(),
+            $this->sameZone(),
+            $this->enteringPainZone(),
+            $this->unreferenced(),
+        ]);
+
+        // 苦痛ゾーンから外れる向きと、入る向きの両方を、渡した順に出す
+        $expected = <<<'TEXT'
+
+            Exposed abstractness (only types referenced from other components are counted). Components whose zone differs:
+            Component    Exposed  Exposed A  Exposed D  Exposed zone
+            -----------  -------  ---------  ---------  ------------
+            App\Billing     1/11       1.00       0.00  -
+            App\Style        1/3       0.00       0.67  苦痛ゾーン
+
+            Cycles (ADP violation):
+
+            TEXT;
+        self::assertMatchesRegularExpression(
+            '/^Statistics: [^\n]+\n' . preg_quote($expected, '/') . '/m',
+            $output,
+        );
+        // 警告の印は、全部の型で判定したゾーンの表にだけ付ける
+        $section = strpos($output, 'Exposed abstractness');
+        self::assertNotFalse($section);
+        self::assertStringContainsString('⚠', substr($output, 0, $section));
+        self::assertStringNotContainsString('⚠', substr($output, $section));
+    }
+
+    public function testShowsExposedAbstractnessOfEveryComponentWhenVerbose(): void
+    {
+        $output = $this->renderCycle([
+            $this->leavingPainZone(),
+            $this->sameZone(),
+            $this->unreferenced(),
+        ], verbose: true);
+
+        self::assertStringContainsString(<<<'TEXT'
+
+            Exposed abstractness (only types referenced from other components are counted):
+            Component         Exposed  Exposed A  Exposed D  Exposed zone
+            ----------------  -------  ---------  ---------  ------------
+            App\Billing          1/11       1.00       0.00  -
+            App\Legacy            2/2       0.00       1.00  苦痛ゾーン
+            App\Unreferenced      0/3        N/A        N/A  N/A
+
+            Cycles (ADP violation):
+
+            TEXT, $output);
+    }
+
+    public function testShowsExposedAbstractnessAsNotApplicableWhenUnevaluable(): void
+    {
+        $metrics = [$this->metrics(
+            'App',
+            0,
+            0,
+            0.0,
+            0.25,
+            0.75,
+            Zone::None,
+            classInfos: $this->classInfos('App', 4),
+            dependencyMetricsEvaluable: false,
+        )];
+        $data = new ReportData($metrics, MetricsSummary::from($metrics), []);
+
+        self::assertStringNotContainsString('Exposed', (new TextReporter())->render($data));
+        self::assertStringContainsString(<<<'TEXT'
+            Component  Exposed  Exposed A  Exposed D  Exposed zone
+            ---------  -------  ---------  ---------  ------------
+            App            N/A        N/A        N/A  N/A
+
+            TEXT, (new TextReporter(verbose: true))->render($data));
+    }
+
+    public function testOmitsExposedAbstractnessWithoutComponentsEvenWhenVerbose(): void
+    {
+        $data = new ReportData([], MetricsSummary::from([]), [], ignoreWiring: true);
+
+        $output = (new TextReporter(verbose: true))->render($data);
+
+        self::assertStringNotContainsString('Exposed', $output);
+        self::assertStringNotContainsString('References from wiring classes', $output);
+        self::assertStringContainsString("variance(D)=N/A\n\nDependencies outside analysis scope:", $output);
+    }
+
+    public function testTellsThatReferencesFromWiringClassesAreNotCounted(): void
+    {
+        $differing = [$this->leavingPainZone()];
+        $same = [$this->sameZone()];
+
+        self::assertStringContainsString(
+            "Components whose zone differs:\n"
+            . "  References from wiring classes are not counted (--ignore-wiring).\n"
+            . "Component    Exposed  Exposed A  Exposed D  Exposed zone\n",
+            (new TextReporter())->render(new ReportData($differing, MetricsSummary::from($differing), [], ignoreWiring: true)),
+        );
+        self::assertStringNotContainsString(
+            'References from wiring classes',
+            (new TextReporter())->render(new ReportData($differing, MetricsSummary::from($differing), [])),
+        );
+        self::assertStringNotContainsString(
+            'References from wiring classes',
+            (new TextReporter())->render(new ReportData($same, MetricsSummary::from($same), [], ignoreWiring: true)),
+        );
+    }
+
+    public function testExposedAbstractnessDoesNotChangeOtherLines(): void
+    {
+        $with = [$this->leavingPainZone(), $this->enteringPainZone()];
+        $without = array_map(static fn (ComponentMetrics $metrics): ComponentMetrics => new ComponentMetrics(
+            $metrics->component,
+            $metrics->ca,
+            $metrics->ce,
+            $metrics->instability,
+            $metrics->abstractness,
+            $metrics->distance,
+            $metrics->zone,
+        ), $with);
+
+        $actual = (new TextReporter())->render(new ReportData($with, MetricsSummary::from($with), []));
+        $section = strpos($actual, "\nExposed abstractness");
+        $next = strpos($actual, "\nDependencies outside analysis scope:");
+        self::assertNotFalse($section);
+        self::assertNotFalse($next);
+
+        self::assertSame(
+            (new TextReporter())->render(new ReportData($without, MetricsSummary::from($without), [])),
+            substr($actual, 0, $section) . substr($actual, $next),
+        );
+    }
+
+    /**
+     * 循環が1つあるレポートを出す。
+     *
+     * @param list<ComponentMetrics> $metrics
+     */
+    private function renderCycle(array $metrics, bool $verbose = false): string
+    {
+        $data = new ReportData(
+            $metrics,
+            MetricsSummary::from($metrics),
+            [],
+            [['App\\A', 'App\\B']],
+            new DependencyGraph(['App\\A', 'App\\B'], [['App\\A', 'App\\B'], ['App\\B', 'App\\A']]),
+        );
+
+        return (new TextReporter($verbose))->render($data);
+    }
+
+    /** 全部の型では苦痛ゾーン、参照されている型だけでは外れる */
+    private function leavingPainZone(): ComponentMetrics
+    {
+        return $this->metrics(
+            'App\\Billing',
+            ca: 1,
+            ce: 0,
+            instability: 0.0,
+            abstractness: 1 / 11,
+            distance: 10 / 11,
+            zone: Zone::Pain,
+            classInfos: $this->classInfos('App\\Billing', 11),
+            exposedTypeCount: 1,
+            exposedAbstractness: 1.0,
+            exposedDistance: 0.0,
+            exposedZone: Zone::None,
+        );
+    }
+
+    /** 全部の型ではゾーンの外、参照されている型だけでは苦痛ゾーンに入る */
+    private function enteringPainZone(): ComponentMetrics
+    {
+        return $this->metrics(
+            'App\\Style',
+            ca: 2,
+            ce: 1,
+            instability: 1 / 3,
+            abstractness: 2 / 3,
+            distance: 0.0,
+            zone: Zone::None,
+            classInfos: $this->classInfos('App\\Style', 3),
+            exposedTypeCount: 1,
+            exposedAbstractness: 0.0,
+            exposedDistance: 2 / 3,
+            exposedZone: Zone::Pain,
+        );
+    }
+
+    private function sameZone(): ComponentMetrics
+    {
+        return $this->metrics(
+            'App\\Legacy',
+            ca: 2,
+            ce: 0,
+            instability: 0.0,
+            abstractness: 0.0,
+            distance: 1.0,
+            zone: Zone::Pain,
+            classInfos: $this->classInfos('App\\Legacy', 2),
+            exposedTypeCount: 2,
+            exposedAbstractness: 0.0,
+            exposedDistance: 1.0,
+            exposedZone: Zone::Pain,
+        );
+    }
+
+    private function unreferenced(): ComponentMetrics
+    {
+        return $this->metrics(
+            'App\\Unreferenced',
+            ca: 0,
+            ce: 1,
+            instability: 1.0,
+            abstractness: 0.8,
+            distance: 0.8,
+            zone: Zone::Useless,
+            classInfos: $this->classInfos('App\\Unreferenced', 3),
+        );
+    }
+
+    /**
+     * @return list<ClassInfo>
+     */
+    private function classInfos(string $namespace, int $count): array
+    {
+        return array_map(
+            static fn (int $number): ClassInfo => new ClassInfo($namespace . '\\Type' . $number, TypeKind::ConcreteClass, '/dummy.php', []),
+            range(1, $count),
+        );
+    }
+
     private function outOfScopeReport(): OutOfScopeDependencyReport
     {
         return new OutOfScopeDependencyReport(
@@ -517,6 +759,10 @@ final class TextReporterTest extends TestCase
         Zone $zone,
         array $classInfos = [],
         bool $dependencyMetricsEvaluable = true,
+        int $exposedTypeCount = 0,
+        ?float $exposedAbstractness = null,
+        ?float $exposedDistance = null,
+        ?Zone $exposedZone = null,
     ): ComponentMetrics {
         return new ComponentMetrics(
             component: new Component($name, $classInfos),
@@ -527,6 +773,10 @@ final class TextReporterTest extends TestCase
             distance: $distance,
             zone: $zone,
             dependencyMetricsEvaluable: $dependencyMetricsEvaluable,
+            exposedTypeCount: $exposedTypeCount,
+            exposedAbstractness: $exposedAbstractness,
+            exposedDistance: $exposedDistance,
+            exposedZone: $exposedZone,
         );
     }
 }

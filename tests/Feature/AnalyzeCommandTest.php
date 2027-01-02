@@ -40,6 +40,10 @@ use Symfony\Component\Console\Tester\CommandTester;
  *         abstractness: float,
  *         distance: float|null,
  *         zone: string|null,
+ *         exposedTypeCount: int|null,
+ *         exposedAbstractness: float|int|null,
+ *         exposedDistance: float|int|null,
+ *         exposedZone: string|null,
  *         classes: list<array{fqcn: string, kind: string}>,
  *     }>,
  *     dependencies: list<Dependency>,
@@ -72,6 +76,7 @@ use Symfony\Component\Console\Tester\CommandTester;
  *         classes: list<string>,
  *         ignoredClassDependencyCount: int,
  *     },
+ *     classEnums: array{enumBases: list<string>, classCount: int, classes: list<string>},
  *     fileCoverage: array{discovered: int, selected: int, analyzed: int, excluded: int, skipped: int, analysisCoverage: float|int|null}|null,
  *     diagnostics: list<array{
  *         code: string,
@@ -95,6 +100,7 @@ final class AnalyzeCommandTest extends TestCase
     private const FUNCTION_ONLY_PROJECT = __DIR__ . '/../Fixtures/FunctionOnlyProject';
     private const OUT_OF_SCOPE_PROJECT = __DIR__ . '/../Fixtures/OutOfScopeProject';
     private const WIRING_PROJECT = __DIR__ . '/../Fixtures/WiringProject';
+    private const EXPOSED_PROJECT = __DIR__ . '/../Fixtures/ExposedProject';
 
     private const MARKDOWN_WIRING_NOTE = '- A wiring class registers implementations in a DI container.'
         . ' psap detects one by a known base class such as a Laravel ServiceProvider, or by --composition-root.'
@@ -1230,7 +1236,11 @@ final class AnalyzeCommandTest extends TestCase
         foreach ($optionSets as $options) {
             $actual = $this->wiringReport($fixture, $options);
 
-            self::assertSame($expected['components'], $actual['components']);
+            // 利用元から見える抽象度だけは、--ignore-wiring で変わる
+            self::assertSame(
+                array_map($this->withoutExposedValues(...), $expected['components']),
+                array_map($this->withoutExposedValues(...), $actual['components']),
+            );
             self::assertSame($expected['summary'], $actual['summary']);
             self::assertSame($expected['dependencies'], $actual['dependencies']);
             self::assertSame($expected['outOfScopeDependencies'], $actual['outOfScopeDependencies']);
@@ -1628,6 +1638,205 @@ final class AnalyzeCommandTest extends TestCase
             Command::FAILURE,
             $this->analyzeWiring('Only', [...$options, '--fail-on-cycle' => true])->getStatusCode(),
         );
+    }
+
+    #[DataProvider('invalidCompositionRootProvider')]
+    public function testInvalidEnumBaseExitsWithInputErrorCode(string $value): void
+    {
+        $tester = $this->analyzeWiring('Only', ['--enum-base' => ['App\\Foo', $value]]);
+
+        self::assertSame(Command::INVALID, $tester->getStatusCode());
+        self::assertSame('', $tester->getDisplay());
+        self::assertSame(
+            '--enum-base には型の FQCN（例: App\\Support\\BaseEnum）を指定してください: ' . $value . PHP_EOL,
+            $tester->getErrorOutput(),
+        );
+    }
+
+    public function testKeepsTheErrorMessageOfInvalidCompositionRoot(): void
+    {
+        $tester = $this->analyzeWiring('Only', ['--composition-root' => ['App/Foo'], '--enum-base' => ['App/Bar']]);
+
+        self::assertSame(Command::INVALID, $tester->getStatusCode());
+        self::assertSame(
+            '--composition-root には型の FQCN（例: App\\Support\\BaseProvider）を指定してください: App/Foo' . PHP_EOL,
+            $tester->getErrorOutput(),
+        );
+    }
+
+    public function testRejectsInvalidEnumBaseBeforeApplyingMemoryLimit(): void
+    {
+        $tester = $this->analyzeFromMemoryLimit('1G', ['--enum-base' => ['App/Foo'], '--memory-limit' => 'abc']);
+
+        self::assertSame(Command::INVALID, $tester->getStatusCode());
+        self::assertStringContainsString('--enum-base', $tester->getErrorOutput());
+        self::assertStringNotContainsString('--memory-limit', $tester->getErrorOutput());
+        self::assertSame('1G', ini_get('memory_limit'));
+    }
+
+    public function testReportsEachUnmatchedEnumBaseAfterUnmatchedCompositionRoots(): void
+    {
+        $tester = $this->analyzeWiring('Only', [
+            '--enum-base' => ['No\\Such', 'Illuminate\\Support\\ServiceProvider', 'no\\such', 'MyCLabs\\Enum\\Enum'],
+            '--composition-root' => ['App\\Missing'],
+        ]);
+
+        self::assertSame(Command::SUCCESS, $tester->getStatusCode());
+        self::assertSame(
+            '--composition-root に当たる型が見つかりませんでした: App\\Missing' . PHP_EOL
+            . '--enum-base に当たる型が見つかりませんでした: No\\Such' . PHP_EOL
+            . '--enum-base に当たる型が見つかりませんでした: MyCLabs\\Enum\\Enum' . PHP_EOL,
+            $tester->getErrorOutput(),
+        );
+    }
+
+    #[DataProvider('diagramFormatProvider')]
+    public function testDiagramFormatsReportUnmatchedEnumBaseOnlyToStderr(string $format): void
+    {
+        $tester = $this->analyzeWiring('Only', ['--format' => $format, '--enum-base' => ['No\\Such']]);
+
+        self::assertSame(Command::SUCCESS, $tester->getStatusCode());
+        self::assertSame(
+            '--enum-base に当たる型が見つかりませんでした: No\\Such' . PHP_EOL,
+            $tester->getErrorOutput(),
+        );
+        self::assertSame(
+            $this->analyzeWiring('Only', ['--format' => $format])->getDisplay(),
+            $tester->getDisplay(),
+        );
+    }
+
+    public function testCountsOnlyTheInterfaceReferencedFromOtherComponents(): void
+    {
+        $components = $this->exposedComponents('Port');
+
+        self::assertSame(11, $components['Billing']['classCount']);
+        self::assertSame(0.0909, $components['Billing']['abstractness']);
+        self::assertSame(0.9091, $components['Billing']['distance']);
+        self::assertSame('pain', $components['Billing']['zone']);
+        self::assertSame([1, 1.0, 0.0, null], $this->exposedValues($components['Billing']));
+    }
+
+    public function testExposedAbstractnessIsNullWithoutReferencesFromOtherComponents(): void
+    {
+        self::assertSame([0, null, null, null], $this->exposedValues($this->exposedComponents('Port')['Checkout']));
+    }
+
+    public function testExposedAbstractnessIsZeroWhenOnlyConcreteClassesAreReferenced(): void
+    {
+        $style = $this->exposedComponents('Concrete')['Style'];
+
+        self::assertSame(0.6667, $style['abstractness']);
+        self::assertNull($style['zone']);
+        self::assertSame([1, 0.0, 1.0, 'pain'], $this->exposedValues($style));
+    }
+
+    public function testCountsClassesExtendingTheBaseClassOfAnEnumLibraryThroughOwnBaseClass(): void
+    {
+        $decoded = $this->decodeJson($this->analyzeExposed('Enums', ['--format' => 'json'])->getDisplay());
+
+        self::assertSame([
+            'enumBases' => [],
+            'classCount' => 1,
+            'classes' => ['Fixture\\Exposed\\Enums\\Order\\OrderStatus'],
+        ], $decoded['classEnums']);
+        $components = $this->exposedComponents('Enums');
+        self::assertSame([1, 1.0, 0.0, null], $this->exposedValues($components['Order']));
+        self::assertSame([1, 0.0, 1.0, 'pain'], $this->exposedValues($components['Paint']));
+    }
+
+    public function testEnumBaseCountsClassesExtendingOwnBaseClass(): void
+    {
+        $options = ['--enum-base' => [
+            '\\Fixture\\Exposed\\Enums\\Paint\\BaseEnum',
+            'fixture\\exposed\\enums\\paint\\BASEENUM',
+        ]];
+        $tester = $this->analyzeExposed('Enums', ['--format' => 'json', ...$options]);
+
+        self::assertSame(Command::SUCCESS, $tester->getStatusCode());
+        self::assertSame('', $tester->getErrorOutput());
+        self::assertSame([
+            'enumBases' => ['Fixture\\Exposed\\Enums\\Paint\\BaseEnum'],
+            'classCount' => 2,
+            'classes' => ['Fixture\\Exposed\\Enums\\Order\\OrderStatus', 'Fixture\\Exposed\\Enums\\Paint\\Color'],
+        ], $this->decodeJson($tester->getDisplay())['classEnums']);
+
+        $components = $this->exposedComponents('Enums', $options);
+        self::assertSame([1, 1.0, 0.0, null], $this->exposedValues($components['Order']));
+        self::assertSame([1, 1.0, 0.0, null], $this->exposedValues($components['Paint']));
+    }
+
+    public function testListsNamedEnumBaseEvenIfItIsAKnownBaseClass(): void
+    {
+        $tester = $this->analyzeExposed('Enums', ['--format' => 'json', '--enum-base' => ['MyCLabs\\Enum\\Enum']]);
+
+        self::assertSame('', $tester->getErrorOutput());
+        self::assertSame([
+            'enumBases' => ['MyCLabs\\Enum\\Enum'],
+            'classCount' => 1,
+            'classes' => ['Fixture\\Exposed\\Enums\\Order\\OrderStatus'],
+        ], $this->decodeJson($tester->getDisplay())['classEnums']);
+    }
+
+    #[DataProvider('thresholdWithExposedDistanceProvider')]
+    public function testThresholdIsIndependentOfExposedDistance(
+        string $fixture,
+        string $component,
+        bool $distanceExceeds,
+        bool $exposedDistanceExceeds,
+        int $expectedExitCode,
+    ): void {
+        $values = $this->exposedComponents($fixture)[$component];
+        self::assertSame($distanceExceeds, $values['distance'] > 0.5);
+        self::assertSame($exposedDistanceExceeds, $values['exposedDistance'] > 0.5);
+
+        self::assertSame(
+            $expectedExitCode,
+            $this->analyzeExposed($fixture, ['--threshold' => '0.5'])->getStatusCode(),
+        );
+    }
+
+    /**
+     * @return iterable<string, array{string, string, bool, bool, int}>
+     */
+    public static function thresholdWithExposedDistanceProvider(): iterable
+    {
+        yield 'D だけが超える' => ['Port', 'Billing', true, false, Command::FAILURE];
+        yield 'exposedDistance だけが超える' => ['Concrete', 'Style', false, true, Command::SUCCESS];
+    }
+
+    public function testIgnoreWiringChangesOnlyExposedValues(): void
+    {
+        $default = $this->decodeJson($this->analyzeExposed('Wiring', ['--format' => 'json'])->getDisplay());
+        $ignoring = $this->decodeJson(
+            $this->analyzeExposed('Wiring', ['--format' => 'json', '--ignore-wiring' => true])->getDisplay(),
+        );
+
+        self::assertSame($default['summary'], $ignoring['summary']);
+        self::assertSame(
+            array_map($this->withoutExposedValues(...), $default['components']),
+            array_map($this->withoutExposedValues(...), $ignoring['components']),
+        );
+        self::assertSame(2, $ignoring['components'][0]['ca']);
+        self::assertSame([3, 0.3333, 0.6667, 'pain'], $this->exposedValues($default['components'][0]));
+        self::assertSame([1, 1.0, 0.0, null], $this->exposedValues($ignoring['components'][0]));
+    }
+
+    #[DataProvider('exposedSectionProvider')]
+    public function testShowsComponentsWhoseZoneDiffers(string $format, string $fixture, string $row): void
+    {
+        self::assertStringContainsString($row, $this->analyzeExposed($fixture, ['--format' => $format])->getDisplay());
+    }
+
+    /**
+     * @return iterable<string, array{string, string, string}>
+     */
+    public static function exposedSectionProvider(): iterable
+    {
+        yield 'text、外れる向き' => ['text', 'Port', "\nFixture\\Exposed\\Port\\Billing     1/11       1.00       0.00  -\n"];
+        yield 'text、入る向き' => ['text', 'Concrete', "\nFixture\\Exposed\\Concrete\\Style      1/3       0.00       1.00  苦痛ゾーン\n"];
+        yield 'markdown、外れる向き' => ['markdown', 'Port', "\n| `Fixture\\Exposed\\Port\\Billing` | 1 of 11 | 1.00 | 0.00 | pain |  |\n"];
+        yield 'markdown、入る向き' => ['markdown', 'Concrete', "\n| `Fixture\\Exposed\\Concrete\\Style` | 1 of 3 | 0.00 | 1.00 |  | pain |\n"];
     }
 
     public function testCycleBaselineRemembersIgnoreWiring(): void
@@ -2262,6 +2471,59 @@ final class AnalyzeCommandTest extends TestCase
     private function wiringReport(string $fixture, array $options = []): array
     {
         return $this->decodeJson($this->analyzeWiring($fixture, ['--format' => 'json', ...$options])->getDisplay());
+    }
+
+    /**
+     * ExposedProject の下の $fixture を解析する。
+     *
+     * @param array<string, bool|string|list<string>> $options
+     */
+    private function analyzeExposed(string $fixture, array $options = []): CommandTester
+    {
+        return $this->analyze(self::EXPOSED_PROJECT . '/' . $fixture, '4', $options);
+    }
+
+    /**
+     * @param array<string, bool|string|list<string>> $options
+     * @return array<string, value-of<JsonReport['components']>> コンポーネント名の最後の部分 => 値
+     */
+    private function exposedComponents(string $fixture, array $options = []): array
+    {
+        $decoded = $this->decodeJson($this->analyzeExposed($fixture, ['--format' => 'json', ...$options])->getDisplay());
+
+        return array_combine($this->shortNames(array_column($decoded['components'], 'name')), $decoded['components']);
+    }
+
+    /**
+     * JSON では 1.0 が 1 になるので、件数のほかは float にそろえる。
+     *
+     * @param value-of<JsonReport['components']> $component
+     * @return array{int|null, float|null, float|null, string|null}
+     */
+    private function exposedValues(array $component): array
+    {
+        return [
+            $component['exposedTypeCount'],
+            $component['exposedAbstractness'] === null ? null : (float) $component['exposedAbstractness'],
+            $component['exposedDistance'] === null ? null : (float) $component['exposedDistance'],
+            $component['exposedZone'],
+        ];
+    }
+
+    /**
+     * @param value-of<JsonReport['components']> $component
+     * @return array<string, bool|float|int|string|list<array{fqcn: string, kind: string}>|null>
+     */
+    private function withoutExposedValues(array $component): array
+    {
+        unset(
+            $component['exposedTypeCount'],
+            $component['exposedAbstractness'],
+            $component['exposedDistance'],
+            $component['exposedZone'],
+        );
+
+        return $component;
     }
 
     /**

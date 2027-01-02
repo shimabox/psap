@@ -53,9 +53,10 @@ final class DefaultOutputTest extends TestCase
         foreach (['CyclicProject', 'WeightedCycleProject'] as $project) {
             yield $project . ' text' => [$project, 'text', $normal, 'text.txt'];
             yield $project . ' text -v' => [$project, 'text', $verbose, 'text-verbose.txt'];
-            // -v で増えるのは解析対象外依存の詳細だけで、この2つのフィクスチャは0件なので、どちらも同じ出力になる
+            // -v で増えるのは、解析対象外依存の詳細と、利用元から見える抽象度の節とその注記。
+            // この2つのフィクスチャは解析対象外依存が0件なので、後のほうだけが増える
             yield $project . ' markdown' => [$project, 'markdown', $normal, 'markdown.md'];
-            yield $project . ' markdown -v' => [$project, 'markdown', $verbose, 'markdown.md'];
+            yield $project . ' markdown -v' => [$project, 'markdown', $verbose, 'markdown-verbose.md'];
             yield $project . ' mermaid' => [$project, 'mermaid', $normal, 'mermaid.mmd'];
             yield $project . ' plantuml' => [$project, 'plantuml', $normal, 'plantuml.puml'];
         }
@@ -67,7 +68,15 @@ final class DefaultOutputTest extends TestCase
         $actual = $this->decode($this->analyze($project, ['--format' => 'json']));
 
         // 期待値を保存した後に足したキー。ここに並べたもののほかは、増えても変わってもいけない
-        unset($actual['wiring']);
+        unset($actual['wiring'], $actual['classEnums']);
+        foreach (array_keys($actual['components']) as $component) {
+            unset(
+                $actual['components'][$component]['exposedTypeCount'],
+                $actual['components'][$component]['exposedAbstractness'],
+                $actual['components'][$component]['exposedDistance'],
+                $actual['components'][$component]['exposedZone'],
+            );
+        }
         foreach (array_keys($actual['cycleGroups']) as $group) {
             unset($actual['cycleGroups'][$group]['wiringOnly']);
             foreach (array_keys($actual['cycleGroups'][$group]['edges']) as $edge) {
@@ -132,7 +141,9 @@ final class DefaultOutputTest extends TestCase
 
     /**
      * @return array{
+     *     components: array<int, array<string, bool|float|int|string|list<array{fqcn: string, kind: string}>|null>>,
      *     wiring?: array<string, bool|int|list<string>>,
+     *     classEnums?: array<string, int|list<string>>,
      *     cycleGroups: array<int, array{wiringOnly?: bool, edges: array<int, array<string, bool|int|string>>}>,
      * }
      */
@@ -140,7 +151,9 @@ final class DefaultOutputTest extends TestCase
     {
         /**
          * @var array{
+         *     components: array<int, array<string, bool|float|int|string|list<array{fqcn: string, kind: string}>|null>>,
          *     wiring?: array<string, bool|int|list<string>>,
+         *     classEnums?: array<string, int|list<string>>,
          *     cycleGroups: array<int, array{wiringOnly?: bool, edges: array<int, array<string, bool|int|string>>}>,
          * } $decoded
          */

@@ -15,6 +15,7 @@ use Psap\Metrics\Zone;
  *
  * コンポーネント一覧を表形式で出し、苦痛ゾーン・無駄ゾーン該当コンポーネントには警告と
  * 所属クラス一覧を表示する。verbose=true のときは全コンポーネントのクラス一覧を表示する。
+ * 利用元から見える抽象度は、ゾーンが食い違うコンポーネントだけを、verbose=true のときは全コンポーネント分を表示する。
  *
  * @phpstan-import-type CycleEdge from ReportData
  */
@@ -92,6 +93,8 @@ final class TextReporter implements ReporterInterface
                 $data->summary->meanDistance,
                 $data->summary->varianceDistance,
             );
+
+        array_push($lines, ...$this->exposedAbstractness($data));
 
         if ($data->cycles !== []) {
             $lines[] = '';
@@ -201,6 +204,75 @@ final class TextReporter implements ReporterInterface
         }
 
         return implode("\n", $lines);
+    }
+
+    /**
+     * 利用元から見える抽象度。通常はゾーンが食い違うコンポーネントのみ、verbose では全コンポーネントを出す。
+     * 出すコンポーネントがなければ、節ごと出さない。
+     *
+     * @return list<string>
+     */
+    private function exposedAbstractness(ReportData $data): array
+    {
+        $visibleMetrics = $this->verbose ? $data->componentMetrics : array_values(array_filter(
+            $data->componentMetrics,
+            static fn (ComponentMetrics $metrics): bool => $metrics->exposedZone !== null
+                && $metrics->exposedZone !== $metrics->zone,
+        ));
+        if ($visibleMetrics === []) {
+            return [];
+        }
+
+        $rows = array_map($this->exposedRow(...), $visibleMetrics);
+        $header = ['Component', 'Exposed', 'Exposed A', 'Exposed D', 'Exposed zone'];
+        $widths = array_map(mb_strlen(...), $header);
+        foreach ($rows as $row) {
+            // 最後の列は詰めないので、幅は見出しのままにする
+            foreach ([0, 1, 2, 3] as $column) {
+                $widths[$column] = max($widths[$column], mb_strlen($row[$column]));
+            }
+        }
+
+        $lines = [
+            '',
+            'Exposed abstractness (only types referenced from other components are counted)'
+                . ($this->verbose ? ':' : '. Components whose zone differs:'),
+        ];
+        if ($data->ignoreWiring) {
+            $lines[] = '  References from wiring classes are not counted (--ignore-wiring).';
+        }
+        $separator = array_map(static fn (int $width): string => str_repeat('-', $width), $widths);
+        foreach ([$header, $separator, ...$rows] as $row) {
+            $lines[] = implode('  ', [
+                $row[0] . str_repeat(' ', $widths[0] - mb_strlen($row[0])),
+                str_repeat(' ', $widths[1] - mb_strlen($row[1])) . $row[1],
+                str_repeat(' ', $widths[2] - mb_strlen($row[2])) . $row[2],
+                str_repeat(' ', $widths[3] - mb_strlen($row[3])) . $row[3],
+                $row[4],
+            ]);
+        }
+
+        return $lines;
+    }
+
+    /**
+     * @return array{string, string, string, string, string}
+     */
+    private function exposedRow(ComponentMetrics $metrics): array
+    {
+        return [
+            $metrics->component->name,
+            $metrics->dependencyMetricsEvaluable
+                ? sprintf('%d/%d', $metrics->exposedTypeCount, count($metrics->component->classInfos))
+                : 'N/A',
+            $metrics->exposedAbstractness === null ? 'N/A' : sprintf('%.2f', $metrics->exposedAbstractness),
+            $metrics->exposedDistance === null ? 'N/A' : sprintf('%.2f', $metrics->exposedDistance),
+            match ($metrics->exposedZone) {
+                null => 'N/A',
+                Zone::None => '-',
+                default => $metrics->exposedZone->label(),
+            },
+        ];
     }
 
     /**

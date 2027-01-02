@@ -20,6 +20,10 @@ final readonly class ComponentMetrics
      * @param float $distance 主系列からの距離（D） = |A + I - 1|
      * @param Zone $zone 苦痛ゾーン・無駄ゾーンの判定結果
      * @param bool $dependencyMetricsEvaluable コンポーネント間のCa / Ce / I / Dを評価できるか
+     * @param int $exposedTypeCount ほかのコンポーネントから参照されている型の数
+     * @param float|null $exposedAbstractness 利用元から見える抽象度: 参照されている型のうち、抽象側に数える型の割合。参照されている型がなければ null
+     * @param float|null $exposedDistance 利用元から見える抽象度で計算した主系列からの距離 = |exposedAbstractness + I - 1|。参照されている型がなければ null
+     * @param Zone|null $exposedZone 利用元から見える抽象度でのゾーンの判定結果。参照されている型がなければ null
      */
     public function __construct(
         public Component $component,
@@ -30,6 +34,10 @@ final readonly class ComponentMetrics
         public float $distance,
         public Zone $zone,
         public bool $dependencyMetricsEvaluable = true,
+        public int $exposedTypeCount = 0,
+        public ?float $exposedAbstractness = null,
+        public ?float $exposedDistance = null,
+        public ?Zone $exposedZone = null,
     ) {
     }
 }

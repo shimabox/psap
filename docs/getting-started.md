@@ -188,8 +188,9 @@ psap analyze <paths>... [options]
 | `--fail-on-cycle` | 循環依存が見つかった場合に失敗 | 無効 |
 | `--generate-cycle-baseline` | 現在の循環をベースラインへ保存 | なし |
 | `--cycle-baseline` | ベースラインと循環を比較 | なし |
-| `--ignore-wiring` | DIコンテナへの登録を担うクラス（Laravelの`ServiceProvider`など）からの依存を、循環の検出から除く | 無効 |
+| `--ignore-wiring` | DIコンテナへの登録を担うクラス（Laravelの`ServiceProvider`など）からの依存を、循環の検出と、利用元から見える抽象度から除く | 無効 |
 | `--composition-root` | DIコンテナへの登録を担うクラスとして扱う型のFQCN。継承するクラスも含む。複数指定可 | なし |
+| `--enum-base` | クラスで作ったenumの基底クラスとして扱う型のFQCN。継承するクラスも含む。複数指定可 | なし |
 | `--no-docblock` | docblockからの依存抽出を無効化 | 無効 |
 | `--memory-limit` | 解析に使うメモリの上限。`512M`、`2G`など。無制限は`--memory-limit=-1` | 2G未満なら2Gまで引き上げ |
 
